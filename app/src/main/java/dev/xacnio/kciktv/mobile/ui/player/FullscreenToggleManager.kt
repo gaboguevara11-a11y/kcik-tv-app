@@ -1710,7 +1710,8 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
         } else {
             showSideChat()
         }
-   
+    }
+
     fun getSideChatWidth(rootWidth: Int): Int {
         val effectiveRootWidth = if (rootWidth > 0) rootWidth else activity.resources.displayMetrics.widthPixels
         val percent = prefs.sideChatWidthPercent.coerceIn(15, 50)
