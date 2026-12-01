@@ -294,6 +294,26 @@ class AppPreferences(private val context: Context) {
     var sideChatWidthPercent: Int
         get() = prefs.getInt("side_chat_width_percent", 30).coerceIn(15, 50)
        set(value) = prefs.edit().putInt("side_chat_width_percent", value.coerceIn(15, 50)).apply()
+
+    var chatOverlayEnabled: Boolean
+        get() = prefs.getBoolean("chat_overlay_enabled", false)
+        set(value) = prefs.edit().putBoolean("chat_overlay_enabled", value).apply()
+
+    var chatOverlayXPercent: Float
+        get() = prefs.getFloat("chat_overlay_x_percent", 0.62f).coerceIn(0f, 0.85f)
+        set(value) = prefs.edit().putFloat("chat_overlay_x_percent", value.coerceIn(0f, 0.85f)).apply()
+
+    var chatOverlayYPercent: Float
+        get() = prefs.getFloat("chat_overlay_y_percent", 0.08f).coerceIn(0f, 0.85f)
+        set(value) = prefs.edit().putFloat("chat_overlay_y_percent", value.coerceIn(0f, 0.85f)).apply()
+
+    var chatOverlayWidthPercent: Float
+        get() = prefs.getFloat("chat_overlay_width_percent", 0.35f).coerceIn(0.15f, 0.90f)
+        set(value) = prefs.edit().putFloat("chat_overlay_width_percent", value.coerceIn(0.15f, 0.90f)).apply()
+
+    var chatOverlayHeightPercent: Float
+        get() = prefs.getFloat("chat_overlay_height_percent", 0.75f).coerceIn(0.15f, 0.95f)
+        set(value) = prefs.edit().putFloat("chat_overlay_height_percent", value.coerceIn(0.15f, 0.95f)).apply()
        
     var chatMessageAnimation: String
         get() = prefs.getString("chat_message_animation", "none") ?: "none"
