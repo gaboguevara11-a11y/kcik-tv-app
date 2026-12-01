@@ -1710,8 +1710,30 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
         } else {
             showSideChat()
         }
+   
+    fun getSideChatWidth(rootWidth: Int): Int {
+        val effectiveRootWidth = if (rootWidth > 0) rootWidth else activity.resources.displayMetrics.widthPixels
+        val percent = prefs.sideChatWidthPercent.coerceIn(15, 50)
+        return (effectiveRootWidth * (percent / 100f)).toInt()
     }
 
+    fun updateSideChatWidth(percent: Int) {
+        if (!isSideChatVisible) return
+        val clamped = percent.coerceIn(15, 50)
+        val rootWidth = binding.root.width.takeIf { it > 0 } ?: activity.resources.displayMetrics.widthPixels
+        val chatWidth = (rootWidth * (clamped / 100f)).toInt()
+        val sideParams = binding.sideChatContainer.layoutParams
+        if (sideParams.width != chatWidth) {
+            sideParams.width = chatWidth
+            binding.sideChatContainer.layoutParams = sideParams
+        }
+        if (activity.isTabletOrLargeWindow()) {
+            val vParams = binding.videoContainer.layoutParams as ConstraintLayout.LayoutParams
+            vParams.width = rootWidth - chatWidth
+            binding.videoContainer.layoutParams = vParams
+        }
+    }
+    
     /**
      * Shows the chat as a side overlay in landscape mode.
      * Resizes the video to fit in the remaining space on the left.
@@ -1815,11 +1837,7 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
         isSideChatVisible = true
         
         // Use wider chat for tablets
-        val chatWidth = if (isTablet) {
-            (400 * displayMetrics.density).toInt()
-        } else {
-            (350 * displayMetrics.density).toInt()
-        }
+     val chatWidth = getSideChatWidth(rootWidth)
         
         // Initial setup for chat
         binding.sideChatContainer.layoutParams.width = chatWidth
@@ -1938,7 +1956,7 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
         if (rootWidth == 0) rootWidth = displayMetrics.widthPixels
 
         val chatWidth = binding.sideChatContainer.width.takeIf { it > 0 }
-            ?: (350 * displayMetrics.density).toInt()
+            ?: getSideChatWidth(binding.root.width)
             
         val currentVideoWidth = binding.videoContainer.width
         
