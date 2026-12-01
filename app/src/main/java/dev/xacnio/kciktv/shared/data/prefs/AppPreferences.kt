@@ -291,6 +291,10 @@ class AppPreferences(private val context: Context) {
         get() = prefs.getFloat("chat_emote_size", 1.8f)
         set(value) = prefs.edit().putFloat("chat_emote_size", value).apply()
 
+    var sideChatWidthPercent: Int
+        get() = prefs.getInt("side_chat_width_percent", 30).coerceIn(15, 50)
+       set(value) = prefs.edit().putInt("side_chat_width_percent", value.coerceIn(15, 50)).apply()
+       
     var chatMessageAnimation: String
         get() = prefs.getString("chat_message_animation", "none") ?: "none"
         set(value) = prefs.edit().putString("chat_message_animation", value).apply()
