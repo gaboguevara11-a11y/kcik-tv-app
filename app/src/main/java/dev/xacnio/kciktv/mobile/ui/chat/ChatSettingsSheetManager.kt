@@ -340,7 +340,13 @@ class ChatSettingsSheetManager(
                 chatUiManager.chatAdapter.setChatEmoteSize(currentEmoteScale)
             }
         })
-
+        val switchChatOverlay = view.findViewById<android.widget.Switch>(R.id.switchChatOverlay)
+        switchChatOverlay.isChecked = prefs.chatOverlayEnabled
+        switchChatOverlay.setOnCheckedChangeListener { _, isChecked ->
+            prefs.chatOverlayEnabled = isChecked
+            activity.fullscreenToggleManager.applyChatOverlayMode(isChecked)
+        }
+        
         val seekBarSideChatWidth = view.findViewById<SeekBar>(R.id.seekBarSideChatWidth)
         val textValueSideChatWidth = view.findViewById<TextView>(R.id.textValueSideChatWidth)
         seekBarSideChatWidth.progressTintList = android.content.res.ColorStateList.valueOf(themeColor)
