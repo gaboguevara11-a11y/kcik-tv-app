@@ -33,6 +33,8 @@ data class AccentOption(
     val color: Int
 )
 
+data class HomeLayoutOption(val id: String, val title: String, val subtitle: String, val icon: String)
+
 object ModernUiThemeEngine {
 
     val THEME_PRESETS = listOf(
@@ -343,8 +345,125 @@ object ModernUiThemeEngine {
         styleCardHierarchy(binding.homeScreenContainer.root, prefs)
         styleCardHierarchy(binding.browseScreenContainer.root, prefs)
         styleCardHierarchy(binding.followingScreenContainer.root, prefs)
+        applyHomeStructure(activity)
 
         activity.refreshModernNavVisuals()
+    }
+
+    val HOME_LAYOUT_OPTIONS = listOf(
+        HomeLayoutOption("cinema_feed", "Feed Cine", "Tarjetas gigantes 16:9 a ancho completo (1 columna)", "🎬"),
+        HomeLayoutOption("bento_grid", "Bento 2 Col", "Cuadrícula modular de 2 columnas + Stories arriba", "🧩"),
+        HomeLayoutOption("showcase_carousel", "Carrusel Pro", "Tarjetas panorámicas deslizables estilo streaming", "✨"),
+        HomeLayoutOption("compact_pro", "Directo Pro", "Sin banner gigante: directo a tus directos en vivo", "⚡")
+    )
+
+    fun styleHomeChannelCard(cardView: View, prefs: AppPreferences, layoutMode: String) {
+        val context = cardView.context
+        val density = context.resources.displayMetrics.density
+        val preset = getPreset(prefs)
+
+        cardView.background = createCardDrawable(context, prefs, elevated = false)
+        cardView.elevation = if (prefs.uiCardStyle == "elevated") 10f * density else 4f * density
+        cardView.clipToOutline = true
+
+        val lp = cardView.layoutParams as? ViewGroup.MarginLayoutParams
+        if (lp != null) {
+            when (layoutMode) {
+                "cinema_feed", "compact_pro" -> {
+                    lp.width = ViewGroup.LayoutParams.MATCH_PARENT
+                    lp.marginStart = 0
+                    lp.marginEnd = 0
+                    lp.bottomMargin = (14 * density).toInt()
+                }
+                "bento_grid" -> {
+                    lp.width = ViewGroup.LayoutParams.MATCH_PARENT
+                    val m = (5 * density).toInt()
+                    lp.marginStart = m
+                    lp.marginEnd = m
+                    lp.bottomMargin = (10 * density).toInt()
+                }
+                else -> {
+                    lp.width = (310 * density).toInt()
+                    lp.marginStart = 0
+                    lp.marginEnd = (14 * density).toInt()
+                    lp.bottomMargin = (4 * density).toInt()
+                }
+            }
+            cardView.layoutParams = lp
+        }
+
+        val thumb = cardView.findViewById<ImageView>(dev.xacnio.kciktv.R.id.channelThumbnail)
+        if (thumb != null) {
+            thumb.scaleType = ImageView.ScaleType.CENTER_CROP
+            val thumbContainer = thumb.parent as? View
+            val tLp = thumbContainer?.layoutParams
+            if (tLp != null) {
+                tLp.height = when (layoutMode) {
+                    "cinema_feed" -> (205 * density).toInt()
+                    "compact_pro" -> (175 * density).toInt()
+                    "bento_grid" -> (112 * density).toInt()
+                    else -> (172 * density).toInt()
+                }
+                thumbContainer.layoutParams = tLp
+            }
+        }
+
+        val liveBadge = cardView.findViewById<TextView>(dev.xacnio.kciktv.R.id.liveBadge)
+        if (liveBadge != null) {
+            liveBadge.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 8f * density
+                setColor(Color.parseColor("#E6FF2E54"))
+            }
+            liveBadge.setTextColor(Color.WHITE)
+        }
+
+        val viewerCount = cardView.findViewById<TextView>(dev.xacnio.kciktv.R.id.viewerCount)
+        val viewerPill = viewerCount?.parent as? View
+        if (viewerPill != null) {
+            viewerPill.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 10f * density
+                setColor(ColorUtils.setAlphaComponent(preset.bgTop, 200))
+                setStroke((1f * density).toInt().coerceAtLeast(1), ColorUtils.setAlphaComponent(prefs.themeColor, 120))
+            }
+        }
+    }
+
+    fun applyHomeStructure(activity: MobilePlayerActivity) {
+        val prefs = activity.prefs
+        val home = activity.binding.homeScreenContainer
+        val content = home.homeContentContainer
+        val heroRoot = home.homeFeaturedHero.root
+        val stories = home.homeLiveStoriesSection
+        val mode = prefs.uiHomeLayout
+
+        try {
+            if (mode == "compact_pro") {
+                heroRoot.visibility = View.GONE
+            } else {
+                if (heroRoot.visibility == View.GONE) heroRoot.visibility = View.VISIBLE
+                heroRoot.background = createCardDrawable(activity, prefs, elevated = true)
+            }
+
+            if (content.indexOfChild(stories) >= 0 && content.indexOfChild(heroRoot) >= 0) {
+                if (mode == "bento_grid") {
+                    if (content.indexOfChild(stories) > content.indexOfChild(heroRoot)) {
+                        content.removeView(stories)
+                        content.addView(stories, 0)
+                    }
+                } else {
+                    if (content.indexOfChild(heroRoot) > content.indexOfChild(stories)) {
+                        content.removeView(heroRoot)
+                        content.addView(heroRoot, 0)
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+
+        try {
+            activity.homeScreenManager.applyCurrentHomeLayout()
+        } catch (_: Exception) {}
     }
 
     fun applyNavVisuals(
