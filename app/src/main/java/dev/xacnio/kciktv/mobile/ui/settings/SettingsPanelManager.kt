@@ -75,7 +75,7 @@ class SettingsPanelManager(
             val behavior = BottomSheetBehavior.from(it)
             behavior.state = BottomSheetBehavior.STATE_EXPANDED
             behavior.skipCollapsed = true
-            it.setBackgroundResource(R.drawable.bg_bottom_sheet)
+            dev.xacnio.kciktv.mobile.ui.theme.ModernUiThemeEngine.styleBottomSheet(it, prefs)
         }
         
         // Setup category click listeners
@@ -155,14 +155,226 @@ class SettingsPanelManager(
     
     private fun showAppearanceSettings() {
         showDetailSheet(activity.getString(R.string.settings_category_appearance)) { container ->
-            // App Language
+            val engine = dev.xacnio.kciktv.mobile.ui.theme.ModernUiThemeEngine
+            val density = activity.resources.displayMetrics.density
+
+            container.addView(TextView(activity).apply {
+                text = "Tema de la Interfaz"
+                textSize = 13f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setTextColor(prefs.themeColor)
+                setPadding((16 * density).toInt(), (10 * density).toInt(), (16 * density).toInt(), (6 * density).toInt())
+            })
+
+            val themeScroll = android.widget.HorizontalScrollView(activity).apply {
+                isHorizontalScrollBarEnabled = false
+                setPadding((12 * density).toInt(), 0, (12 * density).toInt(), (8 * density).toInt())
+                clipToPadding = false
+            }
+            val themeRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            engine.THEME_PRESETS.forEach { preset ->
+                val isSelected = prefs.uiThemePreset == preset.id
+                val card = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    val lp = LinearLayout.LayoutParams((138 * density).toInt(), LinearLayout.LayoutParams.WRAP_CONTENT)
+                    lp.marginEnd = (10 * density).toInt()
+                    layoutParams = lp
+                    setPadding((12 * density).toInt(), (12 * density).toInt(), (12 * density).toInt(), (12 * density).toInt())
+                    background = android.graphics.drawable.GradientDrawable(
+                        android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                        intArrayOf(preset.surfaceElevated, preset.bgTop)
+                    ).apply {
+                        cornerRadius = 16f * density
+                        setStroke(
+                            ((if (isSelected) 2.2f else 1f) * density).toInt().coerceAtLeast(1),
+                            if (isSelected) prefs.themeColor else preset.border
+                        )
+                    }
+                    setOnClickListener {
+                        prefs.uiThemePreset = preset.id
+                        prefs.themeColor = preset.defaultAccent
+                        engine.applyToActivity(activity)
+                        detailDialog?.dismiss()
+                        showAppearanceSettings()
+                    }
+                }
+                val dot = View(activity).apply {
+                    layoutParams = LinearLayout.LayoutParams((16 * density).toInt(), (16 * density).toInt())
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        shape = android.graphics.drawable.GradientDrawable.OVAL
+                        setColor(preset.defaultAccent)
+                    }
+                }
+                card.addView(dot)
+                card.addView(TextView(activity).apply {
+                    text = if (isSelected) "✓ ${preset.title}" else preset.title
+                    textSize = 13f
+                    setTypeface(null, android.graphics.Typeface.BOLD)
+                    setTextColor(android.graphics.Color.WHITE)
+                    setPadding(0, (8 * density).toInt(), 0, (2 * density).toInt())
+                })
+                card.addView(TextView(activity).apply {
+                    text = preset.subtitle
+                    textSize = 10.5f
+                    maxLines = 2
+                    setTextColor(android.graphics.Color.parseColor("#B0BAC9"))
+                })
+                themeRow.addView(card)
+            }
+            themeScroll.addView(themeRow)
+            container.addView(themeScroll)
+
+            container.addView(TextView(activity).apply {
+                text = "Color de Acento"
+                textSize = 13f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setTextColor(prefs.themeColor)
+                setPadding((16 * density).toInt(), (8 * density).toInt(), (16 * density).toInt(), (6 * density).toInt())
+            })
+
+            val accentScroll = android.widget.HorizontalScrollView(activity).apply {
+                isHorizontalScrollBarEnabled = false
+                setPadding((12 * density).toInt(), 0, (12 * density).toInt(), (12 * density).toInt())
+                clipToPadding = false
+            }
+            val accentRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            engine.ACCENT_OPTIONS.forEach { option ->
+                val isSelected = prefs.themeColor == option.color
+                val itemCol = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = android.view.Gravity.CENTER_HORIZONTAL
+                    val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                    lp.marginEnd = (12 * density).toInt()
+                    layoutParams = lp
+                    setOnClickListener {
+                        prefs.themeColor = option.color
+                        engine.applyToActivity(activity)
+                        detailDialog?.dismiss()
+                        showAppearanceSettings()
+                    }
+                }
+                val circle = TextView(activity).apply {
+                    val size = (40 * density).toInt()
+                    layoutParams = LinearLayout.LayoutParams(size, size)
+                    gravity = android.view.Gravity.CENTER
+                    text = if (isSelected) "✓" else ""
+                    textSize = 16f
+                    setTypeface(null, android.graphics.Typeface.BOLD)
+                    setTextColor(android.graphics.Color.BLACK)
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        shape = android.graphics.drawable.GradientDrawable.OVAL
+                        setColor(option.color)
+                        if (isSelected) {
+                            setStroke((2.5f * density).toInt(), android.graphics.Color.WHITE)
+                        }
+                    }
+                }
+                itemCol.addView(circle)
+                itemCol.addView(TextView(activity).apply {
+                    text = option.name.substringBefore(" ")
+                    textSize = 10f
+                    setTextColor(if (isSelected) android.graphics.Color.WHITE else android.graphics.Color.parseColor("#9AA4B2"))
+                    setPadding(0, (4 * density).toInt(), 0, 0)
+                })
+                accentRow.addView(itemCol)
+            }
+            accentScroll.addView(accentRow)
+            container.addView(accentScroll)
+
+            val navLabel = when (prefs.uiNavStyle) {
+                "pill_glow" -> "Cápsula Neón"
+                "full_bar" -> "Barra Completa"
+                else -> "Dock Glass Flotante"
+            }
+            addSettingItem(container, null, "Barra de navegación", navLabel, emojiIcon = "🧭") {
+                val options = arrayOf("Dock Glass Flotante", "Cápsula Neón", "Barra Completa")
+                val values = arrayOf("floating_dock", "pill_glow", "full_bar")
+                android.app.AlertDialog.Builder(activity)
+                    .setTitle("Barra de navegación")
+                    .setItems(options) { _, which ->
+                        prefs.uiNavStyle = values[which]
+                        engine.applyToActivity(activity)
+                        detailDialog?.dismiss()
+                        showAppearanceSettings()
+                    }
+                    .show()
+            }
+
+            val cardLabel = when (prefs.uiCardStyle) {
+                "elevated" -> "Elevado 3D"
+                "neon_border" -> "Borde Neón"
+                else -> "Cristal + Borde"
+            }
+            addSettingItem(container, null, "Estilo de tarjetas", cardLabel, emojiIcon = "🃏") {
+                val options = arrayOf("Cristal + Borde", "Elevado 3D", "Borde Neón")
+                val values = arrayOf("glass", "elevated", "neon_border")
+                android.app.AlertDialog.Builder(activity)
+                    .setTitle("Estilo de tarjetas")
+                    .setItems(options) { _, which ->
+                        prefs.uiCardStyle = values[which]
+                        engine.applyToActivity(activity)
+                        detailDialog?.dismiss()
+                        showAppearanceSettings()
+                    }
+                    .show()
+            }
+
+            val radiusLabel = when (prefs.uiCornerRadius) {
+                "sharp" -> "Compacto (10dp)"
+                "soft" -> "Suave (16dp)"
+                else -> "Moderno (22dp)"
+            }
+            addSettingItem(container, null, "Redondeo de interfaz", radiusLabel, emojiIcon = "⬛") {
+                val options = arrayOf("Moderno (22dp)", "Suave (16dp)", "Compacto (10dp)")
+                val values = arrayOf("rounded", "soft", "sharp")
+                android.app.AlertDialog.Builder(activity)
+                    .setTitle("Redondeo de interfaz")
+                    .setItems(options) { _, which ->
+                        prefs.uiCornerRadius = values[which]
+                        engine.applyToActivity(activity)
+                        detailDialog?.dismiss()
+                        showAppearanceSettings()
+                    }
+                    .show()
+            }
+
+            val chatStyleLabel = when (prefs.uiChatStyle) {
+                "glass_cards" -> "Tarjetas Glass"
+                "classic" -> "Clásico sin fondo"
+                else -> "Burbujas Modernas"
+            }
+            addSettingItem(container, null, "Estilo del chat", chatStyleLabel, emojiIcon = "💬") {
+                val options = arrayOf("Burbujas Modernas", "Tarjetas Glass", "Clásico sin fondo")
+                val values = arrayOf("bubbles", "glass_cards", "classic")
+                android.app.AlertDialog.Builder(activity)
+                    .setTitle("Estilo del chat")
+                    .setItems(options) { _, which ->
+                        prefs.uiChatStyle = values[which]
+                        engine.applyToActivity(activity)
+                        detailDialog?.dismiss()
+                        showAppearanceSettings()
+                    }
+                    .show()
+            }
+
+            addToggleSetting(container, R.drawable.ic_settings,
+                "Brillo ambiental (Ambient Glow)",
+                "Degradado luminoso en cabecera, barra de estado y divisor",
+                prefs.uiHeaderGlow) { isEnabled ->
+                prefs.uiHeaderGlow = isEnabled
+                engine.applyToActivity(activity)
+            }
+
             addSettingItem(container, R.drawable.ic_language,
                 activity.getString(R.string.setting_app_language),
                 getAppLanguageValue()) {
                 showAppLanguageDialog()
             }
 
-            // App Font
             addSettingItem(container, R.drawable.ic_text_fields,
                 activity.getString(R.string.setting_app_font),
                 getAppFontValue()) {
@@ -797,7 +1009,7 @@ class SettingsPanelManager(
             val behavior = BottomSheetBehavior.from(it)
             behavior.state = BottomSheetBehavior.STATE_EXPANDED
             behavior.skipCollapsed = true
-            it.setBackgroundResource(R.drawable.bg_bottom_sheet)
+            dev.xacnio.kciktv.mobile.ui.theme.ModernUiThemeEngine.styleBottomSheet(it, prefs)
         }
         
         // Set title
