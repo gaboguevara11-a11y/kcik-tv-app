@@ -82,6 +82,15 @@ class ChatAdapter(
         this.animationType = type
     }
 
+    private var chatVisualStyle: String = "bubbles"
+    private var themePrefs: dev.xacnio.kciktv.shared.data.prefs.AppPreferences? = null
+
+    fun setChatVisualStyle(style: String, prefs: dev.xacnio.kciktv.shared.data.prefs.AppPreferences) {
+        this.chatVisualStyle = style
+        this.themePrefs = prefs
+        notifyDataSetChanged()
+    }
+
     /**
      * Returns true when message enter animations should run. Battery saver
      * forces this off regardless of the user's animation pref so we don't
@@ -540,6 +549,29 @@ class ChatAdapter(
 
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
         val message = getItem(position)
+        val activePrefs = themePrefs
+        if (activePrefs != null) {
+            val density = holder.itemView.resources.displayMetrics.density
+            when (chatVisualStyle) {
+                "bubbles" -> {
+                    holder.itemView.background = dev.xacnio.kciktv.mobile.ui.theme.ModernUiThemeEngine
+                        .createChatBubbleDrawable(holder.itemView.context, activePrefs, false)
+                    val hPad = (10 * density).toInt()
+                    val vPad = (5 * density).toInt()
+                    holder.itemView.setPadding(hPad, vPad, hPad, vPad)
+                }
+                "glass_cards" -> {
+                    holder.itemView.background = dev.xacnio.kciktv.mobile.ui.theme.ModernUiThemeEngine
+                        .createChatBubbleDrawable(holder.itemView.context, activePrefs, true)
+                    val hPad = (12 * density).toInt()
+                    val vPad = (7 * density).toInt()
+                    holder.itemView.setPadding(hPad, vPad, hPad, vPad)
+                }
+                else -> {
+                    holder.itemView.background = null
+                }
+            }
+        }
         
         // Check if this message needs enter animation
         // Use contains (not remove) — ID is only cleared when animation completes or view is recycled

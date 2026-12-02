@@ -36,6 +36,9 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
     private val fullscreenManager get() = activity.fullscreenManager
     private val prefs get() = activity.prefs
     private val chatUiManager get() = activity.chatUiManager
+    val floatingChatOverlayManager by lazy {
+        dev.xacnio.kciktv.mobile.ui.chat.FloatingChatOverlayManager(activity)
+    }
 
     // Track if we're in theatre mode (portrait fullscreen with transparent chat)
     var isTheatreMode = false
@@ -258,6 +261,7 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
     internal fun cleanupSideChat(forceReset: Boolean = false) {
         // Use early return guard for normal calls, but skip it if forcing reset
         if (!forceReset && !isSideChatVisible && binding.sideChatContainer.visibility != View.VISIBLE) return
+        floatingChatOverlayManager.detach()
         
         val chat = binding.chatContainer
         binding.sideChatContainer.visibility = View.GONE
@@ -1712,6 +1716,58 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
         }
     }
 
+    fun getSideChatWidth(rootWidth: Int): Int {
+        val effectiveRootWidth = if (rootWidth > 0) rootWidth else activity.resources.displayMetrics.widthPixels
+        val percent = prefs.sideChatWidthPercent.coerceIn(15, 50)
+        return (effectiveRootWidth * (percent / 100f)).toInt()
+    }
+
+    fun updateSideChatWidth(percent: Int) {
+        if (!isSideChatVisible) return
+        val clamped = percent.coerceIn(15, 50)
+        val rootWidth = binding.root.width.takeIf { it > 0 } ?: activity.resources.displayMetrics.widthPixels
+        val chatWidth = (rootWidth * (clamped / 100f)).toInt()
+        val sideParams = binding.sideChatContainer.layoutParams
+        if (sideParams.width != chatWidth) {
+            sideParams.width = chatWidth
+            binding.sideChatContainer.layoutParams = sideParams
+        }
+        if (activity.isTabletOrLargeWindow()) {
+            val vParams = binding.videoContainer.layoutParams as ConstraintLayout.LayoutParams
+            vParams.width = rootWidth - chatWidth
+            binding.videoContainer.layoutParams = vParams
+        }
+    }
+
+    fun applyChatOverlayMode(enabled: Boolean) {
+        if (!isSideChatVisible) return
+        if (enabled) {
+            val videoParams = binding.videoContainer.layoutParams as ConstraintLayout.LayoutParams
+            videoParams.dimensionRatio = null
+            videoParams.width = ConstraintLayout.LayoutParams.MATCH_PARENT
+            videoParams.height = ConstraintLayout.LayoutParams.MATCH_PARENT
+            videoParams.startToStart = ConstraintLayout.LayoutParams.PARENT_ID
+            videoParams.endToStart = ConstraintLayout.LayoutParams.UNSET
+            videoParams.endToEnd = ConstraintLayout.LayoutParams.PARENT_ID
+            videoParams.topToTop = ConstraintLayout.LayoutParams.PARENT_ID
+            videoParams.bottomToBottom = ConstraintLayout.LayoutParams.PARENT_ID
+            binding.videoContainer.layoutParams = videoParams
+            floatingChatOverlayManager.attach()
+        } else {
+            floatingChatOverlayManager.detach()
+            val rootWidth = binding.root.width.takeIf { it > 0 } ?: activity.resources.displayMetrics.widthPixels
+            val chatWidth = getSideChatWidth(rootWidth)
+            val sideParams = binding.sideChatContainer.layoutParams
+            sideParams.width = chatWidth
+            binding.sideChatContainer.layoutParams = sideParams
+            val vParams = binding.videoContainer.layoutParams as ConstraintLayout.LayoutParams
+            vParams.width = if (activity.isTabletOrLargeWindow()) rootWidth - chatWidth else 0
+            vParams.endToStart = R.id.sideChatContainer
+            vParams.endToEnd = ConstraintLayout.LayoutParams.UNSET
+            binding.videoContainer.layoutParams = vParams
+        }
+    }
+    
     /**
      * Shows the chat as a side overlay in landscape mode.
      * Resizes the video to fit in the remaining space on the left.
@@ -1813,13 +1869,24 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
         }
         
         isSideChatVisible = true
+        floatingChatOverlayManager.hideClutterInNormalChat()
+        if (prefs.chatOverlayEnabled) {
+            val videoParams = binding.videoContainer.layoutParams as ConstraintLayout.LayoutParams
+            videoParams.dimensionRatio = null
+            videoParams.width = ConstraintLayout.LayoutParams.MATCH_PARENT
+            videoParams.height = ConstraintLayout.LayoutParams.MATCH_PARENT
+            videoParams.startToStart = ConstraintLayout.LayoutParams.PARENT_ID
+            videoParams.endToStart = ConstraintLayout.LayoutParams.UNSET
+            videoParams.endToEnd = ConstraintLayout.LayoutParams.PARENT_ID
+            videoParams.topToTop = ConstraintLayout.LayoutParams.PARENT_ID
+            videoParams.bottomToBottom = ConstraintLayout.LayoutParams.PARENT_ID
+            binding.videoContainer.layoutParams = videoParams
+            floatingChatOverlayManager.attach()
+            return
+        }
         
         // Use wider chat for tablets
-        val chatWidth = if (isTablet) {
-            (400 * displayMetrics.density).toInt()
-        } else {
-            (350 * displayMetrics.density).toInt()
-        }
+     val chatWidth = getSideChatWidth(rootWidth)
         
         // Initial setup for chat
         binding.sideChatContainer.layoutParams.width = chatWidth
@@ -1938,7 +2005,7 @@ class FullscreenToggleManager(private val activity: MobilePlayerActivity) {
         if (rootWidth == 0) rootWidth = displayMetrics.widthPixels
 
         val chatWidth = binding.sideChatContainer.width.takeIf { it > 0 }
-            ?: (350 * displayMetrics.density).toInt()
+            ?: getSideChatWidth(binding.root.width)
             
         val currentVideoWidth = binding.videoContainer.width
         

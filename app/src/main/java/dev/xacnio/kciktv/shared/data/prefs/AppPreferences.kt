@@ -115,9 +115,38 @@ class AppPreferences(private val context: Context) {
         get() = language
 
     var themeColor: Int
-        get() = androidx.core.content.ContextCompat.getColor(context, dev.xacnio.kciktv.R.color.theme_primary)
-        set(@Suppress("UNUSED_PARAMETER") value) { /* No-op, theme is locked */ }
+        get() = prefs.getInt(
+            "theme_color_int",
+            androidx.core.content.ContextCompat.getColor(context, dev.xacnio.kciktv.R.color.theme_primary)
+        )
+        set(value) = prefs.edit().putInt("theme_color_int", value).apply()
 
+    var uiThemePreset: String
+        get() = prefs.getString("ui_theme_preset", "cyber_glass") ?: "cyber_glass"
+        set(value) = prefs.edit().putString("ui_theme_preset", value).apply()
+
+    var uiCardStyle: String
+        get() = prefs.getString("ui_card_style", "glass") ?: "glass"
+        set(value) = prefs.edit().putString("ui_card_style", value).apply()
+
+    var uiNavStyle: String
+        get() = prefs.getString("ui_nav_style", "floating_dock") ?: "floating_dock"
+        set(value) = prefs.edit().putString("ui_nav_style", value).apply()
+
+    var uiCornerRadius: String
+        get() = prefs.getString("ui_corner_radius", "rounded") ?: "rounded"
+        set(value) = prefs.edit().putString("ui_corner_radius", value).apply()
+
+    var uiChatStyle: String
+        get() = prefs.getString("ui_chat_style", "bubbles") ?: "bubbles"
+        set(value) = prefs.edit().putString("ui_chat_style", value).apply()
+
+    var uiHeaderGlow: Boolean
+        get() = prefs.getBoolean("ui_header_glow", true)
+        set(value) = prefs.edit().putBoolean("ui_header_glow", value).apply()
+    var uiHomeLayout: String
+        get() = prefs.getString("ui_home_layout", "cinema_feed") ?: "cinema_feed"
+        set(value) = prefs.edit().putString("ui_home_layout", value).apply()
     var blockedCategories: Set<String>
         get() = prefs.getStringSet("blocked_categories", setOf("Pools, Hot Tubs & Beaches")) ?: setOf("Pools, Hot Tubs & Beaches")
         set(value) = prefs.edit().putStringSet("blocked_categories", value).apply()
@@ -291,6 +320,30 @@ class AppPreferences(private val context: Context) {
         get() = prefs.getFloat("chat_emote_size", 1.8f)
         set(value) = prefs.edit().putFloat("chat_emote_size", value).apply()
 
+    var sideChatWidthPercent: Int
+        get() = prefs.getInt("side_chat_width_percent", 30).coerceIn(15, 50)
+       set(value) = prefs.edit().putInt("side_chat_width_percent", value.coerceIn(15, 50)).apply()
+
+    var chatOverlayEnabled: Boolean
+        get() = prefs.getBoolean("chat_overlay_enabled", false)
+        set(value) = prefs.edit().putBoolean("chat_overlay_enabled", value).apply()
+
+    var chatOverlayXPercent: Float
+        get() = prefs.getFloat("chat_overlay_x_percent", 0.62f).coerceIn(0f, 0.85f)
+        set(value) = prefs.edit().putFloat("chat_overlay_x_percent", value.coerceIn(0f, 0.85f)).apply()
+
+    var chatOverlayYPercent: Float
+        get() = prefs.getFloat("chat_overlay_y_percent", 0.08f).coerceIn(0f, 0.85f)
+        set(value) = prefs.edit().putFloat("chat_overlay_y_percent", value.coerceIn(0f, 0.85f)).apply()
+
+    var chatOverlayWidthPercent: Float
+        get() = prefs.getFloat("chat_overlay_width_percent", 0.35f).coerceIn(0.15f, 0.90f)
+        set(value) = prefs.edit().putFloat("chat_overlay_width_percent", value.coerceIn(0.15f, 0.90f)).apply()
+
+    var chatOverlayHeightPercent: Float
+        get() = prefs.getFloat("chat_overlay_height_percent", 0.75f).coerceIn(0.15f, 0.95f)
+        set(value) = prefs.edit().putFloat("chat_overlay_height_percent", value.coerceIn(0.15f, 0.95f)).apply()
+       
     var chatMessageAnimation: String
         get() = prefs.getString("chat_message_animation", "none") ?: "none"
         set(value) = prefs.edit().putString("chat_message_animation", value).apply()

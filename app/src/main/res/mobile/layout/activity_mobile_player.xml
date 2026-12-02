@@ -1961,7 +1961,8 @@
             <FrameLayout
                 android:id="@+id/quickEmoteBarContainer"
                 android:layout_width="match_parent"
-                android:layout_height="44dp"
+                android:layout_height="0dp"
+            android:visibility="gone"
                 android:clipChildren="false">
 
                 <include
@@ -2063,6 +2064,7 @@
 
                         <EditText
                             android:id="@+id/chatInput"
+            android:visibility="gone"
                             android:layout_width="match_parent"
                             android:layout_height="match_parent"
                             android:background="@drawable/bg_chat_input"

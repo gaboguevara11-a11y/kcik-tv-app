@@ -54,6 +54,45 @@ class HomeScreenManager(private val activity: MobilePlayerActivity) {
     private val repository get() = activity.repository
     private val TAG = "HomeScreenManager"
 
+    private val activeHomeChannelRecyclers = java.util.Collections.newSetFromMap(java.util.WeakHashMap<RecyclerView, Boolean>())
+
+    fun applyCurrentHomeLayout() {
+        val mode = prefs.uiHomeLayout
+        activeHomeChannelRecyclers.toList().forEach { rv ->
+            configureRecyclerForHomeLayout(rv, mode)
+            rv.adapter?.notifyDataSetChanged()
+        }
+    }
+
+    private fun configureRecyclerForHomeLayout(recyclerView: RecyclerView, mode: String) {
+        val density = activity.resources.displayMetrics.density
+        val padH = if (mode == "bento_grid") (10 * density).toInt() else (16 * density).toInt()
+        recyclerView.setPadding(padH, 0, padH, (8 * density).toInt())
+        recyclerView.clipToPadding = false
+        recyclerView.onFlingListener = null
+
+        when (mode) {
+            "cinema_feed", "compact_pro" -> {
+                recyclerView.layoutManager = LinearLayoutManager(activity, LinearLayoutManager.VERTICAL, false)
+                recyclerView.isNestedScrollingEnabled = false
+            }
+            "bento_grid" -> {
+                recyclerView.layoutManager = androidx.recyclerview.widget.GridLayoutManager(activity, 2)
+                recyclerView.isNestedScrollingEnabled = false
+            }
+            else -> {
+                recyclerView.layoutManager = LinearLayoutManager(activity, LinearLayoutManager.HORIZONTAL, false).apply {
+                    isItemPrefetchEnabled = false
+                }
+                recyclerView.isNestedScrollingEnabled = true
+                val isTablet = activity.resources.getBoolean(R.bool.is_tablet)
+                if (!isTablet) {
+                    LinearSnapHelper().attachToRecyclerView(recyclerView)
+                }
+            }
+        }
+    }
+
     private var featuredHero: FeaturedHeroController? = null
     // Desired hero thumbnail state. Tracked separately so it survives the hero being created
     // lazily after a channel is already playing (startup quick-play), where the earlier
@@ -345,7 +384,9 @@ class HomeScreenManager(private val activity: MobilePlayerActivity) {
     private fun setupHomeChannelAdapter(recyclerView: RecyclerView?, channels: List<ChannelItem>) {
         if (recyclerView == null) return
         
-        if (recyclerView.layoutManager == null) {
+        activeHomeChannelRecyclers.add(recyclerView)
+        configureRecyclerForHomeLayout(recyclerView, prefs.uiHomeLayout) 
+       if (recyclerView.layoutManager == null) {
             recyclerView.layoutManager = LinearLayoutManager(activity, LinearLayoutManager.HORIZONTAL, false).apply {
                 isItemPrefetchEnabled = false // Disable prefetch for lazy loading
             }
@@ -357,7 +398,7 @@ class HomeScreenManager(private val activity: MobilePlayerActivity) {
         // Add SnapHelper for slider behavior
         // Add SnapHelper for slider behavior (Phone only)
         val isTablet = activity.resources.getBoolean(R.bool.is_tablet)
-        if (!isTablet && recyclerView.onFlingListener == null) {
+        if (prefs.uiHomeLayout == "showcase_carousel" && !isTablet && recyclerView.onFlingListener == null) {
             LinearSnapHelper().attachToRecyclerView(recyclerView)
         }
         
@@ -384,7 +425,9 @@ class HomeScreenManager(private val activity: MobilePlayerActivity) {
             override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
                 if (holder !is ViewHolder) return
                 val channel = channels[position]
-                
+                       dev.xacnio.kciktv.mobile.ui.theme.ModernUiThemeEngine.styleHomeChannelCard(
+                    holder.itemView, prefs, prefs.uiHomeLayout
+                )         
                 // Thumbnail
                 // Try to use provided thumbnail, or construct one if missing
                 var thumbnailUrl = channel.thumbnailUrl
