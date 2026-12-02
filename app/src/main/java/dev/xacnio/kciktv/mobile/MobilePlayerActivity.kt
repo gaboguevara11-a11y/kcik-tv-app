@@ -1046,6 +1046,7 @@ class MobilePlayerActivity : FragmentActivity() {
         // Apply keyboard (IME) insets to chat container so chat input appears above keyboard
         setupChatContainerInsetsListener()
         setupBottomNavScrollBehavior()
+        dev.xacnio.kciktv.mobile.ui.theme.ModernUiThemeEngine.applyToActivity(this)
         
         // --- Custom Spacing Fixes ---
         
@@ -2919,6 +2920,7 @@ class MobilePlayerActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        dev.xacnio.kciktv.mobile.ui.theme.ModernUiThemeEngine.applyToActivity(this)
         homeScreenManager.onResume()
 
         // Dismiss lingering mention notifications — user is back in the app and will see them
@@ -3706,30 +3708,24 @@ class MobilePlayerActivity : FragmentActivity() {
         updateNavVisuals(index)
     }
 
+    private var lastSelectedNavIndex: Int = 0
+
+    internal fun refreshModernNavVisuals() {
+        updateNavVisuals(lastSelectedNavIndex)
+    }
+
     private fun updateNavVisuals(selectedIndex: Int) {
+        lastSelectedNavIndex = selectedIndex
         try {
             if (!::binding.isInitialized) return
-            
+
             val indicators = listOf(binding.indicatorNavHome, binding.indicatorNavBrowse, binding.indicatorNavFollowing, binding.indicatorNavSearch)
             val icons = listOf(binding.iconNavHome, binding.iconNavBrowse, binding.iconNavFollowing, binding.iconNavSearch)
             val texts = listOf(binding.textNavHome, binding.textNavBrowse, binding.textNavFollowing, binding.textNavSearch)
 
-            for (i in indicators.indices) {
-                val isSelected = (i == selectedIndex)
-                
-                if (isSelected) {
-                     // indicators[i].setBackgroundResource(dev.xacnio.kciktv.R.drawable.bg_nav_indicator_custom)
-                     indicators[i].background = null // Ensure no background
-                     val color = android.graphics.Color.parseColor("#53FC18")
-                     icons[i].setColorFilter(color)
-                     texts[i].setTextColor(color)
-                } else {
-                     indicators[i].background = null
-                     val color = android.graphics.Color.parseColor("#808080")
-                     icons[i].setColorFilter(color)
-                     texts[i].setTextColor(color)
-                }
-            }
+            dev.xacnio.kciktv.mobile.ui.theme.ModernUiThemeEngine.applyNavVisuals(
+                this, prefs, indicators, icons, texts, selectedIndex
+            )
         } catch (e: Exception) {
             e.printStackTrace()
         }
