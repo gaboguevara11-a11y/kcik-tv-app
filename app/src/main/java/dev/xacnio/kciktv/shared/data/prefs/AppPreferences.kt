@@ -144,7 +144,9 @@ class AppPreferences(private val context: Context) {
     var uiHeaderGlow: Boolean
         get() = prefs.getBoolean("ui_header_glow", true)
         set(value) = prefs.edit().putBoolean("ui_header_glow", value).apply()
-
+    var uiHomeLayout: String
+        get() = prefs.getString("ui_home_layout", "cinema_feed") ?: "cinema_feed"
+        set(value) = prefs.edit().putString("ui_home_layout", value).apply()
     var blockedCategories: Set<String>
         get() = prefs.getStringSet("blocked_categories", setOf("Pools, Hot Tubs & Beaches")) ?: setOf("Pools, Hot Tubs & Beaches")
         set(value) = prefs.edit().putStringSet("blocked_categories", value).apply()
