@@ -116,8 +116,7 @@ class ClipManager(
             val token = prefs.authToken
             if (token.isNullOrEmpty()) {
                 withContext(Dispatchers.Main) {
-                    dialog.dismiss()
-                    Toast.makeText(activity, activity.getString(R.string.clip_login_required), Toast.LENGTH_SHORT).show()
+                    tryDirectDvrFallback(dialog, sheetView, channel.slug, "No session token")
                 }
                 return@launch
             }
@@ -187,9 +186,7 @@ class ClipManager(
                              }
                         } else {
                             if (!isClipLoadingCancelled) {
-                                dialog.dismiss()
-                                Toast.makeText(activity, activity.getString(R.string.clip_error, code.toString()), Toast.LENGTH_SHORT).show()
-                                activity.ivsPlayer?.isMuted = false
+                                tryDirectDvrFallback(dialog, sheetView, channelSlug.ifEmpty { targetId }, "HTTP $code")
                             }
                         }
                     } catch (e: Exception) {
@@ -203,9 +200,7 @@ class ClipManager(
                 }.onFailure { e ->
                     Log.e("ClipManager", "Clip creation failed", e)
                     if (!isClipLoadingCancelled) {
-                        dialog.dismiss()
-                        Toast.makeText(activity, activity.getString(R.string.clip_error, e.message), Toast.LENGTH_SHORT).show()
-                        activity.ivsPlayer?.isMuted = false
+                        tryDirectDvrFallback(dialog, sheetView, channelSlug.ifEmpty { targetId }, e.message ?: "Error")
                     }
                 }
             }
@@ -220,7 +215,8 @@ class ClipManager(
         livestreamSlug: String,
         streamTitle: String,
         channelSlug: String,
-        isDvrVideo: Boolean
+        isDvrVideo: Boolean,
+        minTimeSec: Float = 0f
     ) {
         // ===== TRANSITION: Hide shimmer, show content =====
         val shimmerContainer = sheetView.findViewById<View>(R.id.clipLoadingShimmer)
@@ -290,9 +286,10 @@ class ClipManager(
         }
 
         // Initialize startTime/endTime with safe values
-        val totalSourceDur = clipResponse.sourceDuration.toFloat()
+        val totalSourceDur = clipResponse.sourceDuration.toFloat().coerceAtLeast(minTimeSec + 5f)
+        val windowSpan = (totalSourceDur - minTimeSec).coerceAtLeast(5f)
         // Default to last 60 seconds
-        val defaultStart = (totalSourceDur - 60f).coerceAtLeast(0f)
+        val defaultStart = (totalSourceDur - 60f).coerceAtLeast(minTimeSec)
         var startTime = defaultStart
         var endTime: Float
 
@@ -330,11 +327,10 @@ class ClipManager(
                     clipPlayer.play()
                     
                     // Force update UI for initial state
-                    val totalDuration = clipResponse.sourceDuration.toFloat()
-                    val progress = if (totalDuration > 0) (playStartSec / totalDuration * 1000).toInt() else 0
+                    val progress = (((playStartSec - minTimeSec) / windowSpan) * 1000).toInt().coerceIn(0, 1000)
                     clipSeekBar.progress = progress
-                    clipCurrentTime.text = formatTime(playStartSec) 
-                    clipEndTime.text = formatTime(totalDuration)
+                    clipCurrentTime.text = formatTime((playStartSec - minTimeSec).coerceAtLeast(0f))
+                    clipEndTime.text = formatTime(windowSpan)
                 }
                 
                 if (state == com.amazonaws.ivs.player.Player.State.PLAYING) {
@@ -357,12 +353,12 @@ class ClipManager(
         })
         
         // Initial Slider Values (Defensive)
-        val totalDur = clipResponse.sourceDuration.toFloat().coerceAtLeast(10f)
-        rangeSlider.valueFrom = 0f
+        val totalDur = totalSourceDur
+        rangeSlider.valueFrom = minTimeSec
         rangeSlider.valueTo = totalDur
         rangeSlider.setMinSeparationValue(5f)
         
-        val safeStart = defaultStart.coerceIn(0f, totalDur - 10f)
+        val safeStart = defaultStart.coerceIn(minTimeSec, totalDur - 5f)
         val safeEnd = totalDur
         rangeSlider.setValues(safeStart, safeEnd)
         
@@ -372,21 +368,20 @@ class ClipManager(
         // Update clip time display based on trim range
         fun updateClipTimeDisplay() {
             clipEndTime.text = formatTime(endTime - startTime)
-            clipTrimStartTime.text = formatTime(startTime)
-            clipTrimEndTime.text = formatTime(endTime)
+            clipTrimStartTime.text = formatTime((startTime - minTimeSec).coerceAtLeast(0f))
+            clipTrimEndTime.text = formatTime((endTime - minTimeSec).coerceAtLeast(0f))
         }
         
         // Update trim markers on seekbar
         fun updateTrimMarkers() {
             val doUpdate = {
-                val totalDuration = clipResponse.sourceDuration.toFloat()
                 val containerWidth = seekBarContainer.width
                 val padding = clipSeekBar.paddingStart + clipSeekBar.paddingEnd
                 val usableWidth = containerWidth - padding
                 
-                if (totalDuration > 10f && usableWidth > 0) {
-                    val startX = (startTime / totalDuration * usableWidth + clipSeekBar.paddingStart).toInt()
-                    val endX = (endTime / totalDuration * usableWidth + clipSeekBar.paddingStart).toInt()
+                if (windowSpan > 4f && usableWidth > 0) {
+                    val startX = (((startTime - minTimeSec) / windowSpan) * usableWidth + clipSeekBar.paddingStart).toInt()
+                    val endX = (((endTime - minTimeSec) / windowSpan) * usableWidth + clipSeekBar.paddingStart).toInt()
                     
                     // Position start marker
                     val startParams = trimStartMarker.layoutParams as android.widget.FrameLayout.LayoutParams
@@ -425,10 +420,12 @@ class ClipManager(
             val duration = (endTime - startTime).toInt()
             durationText.text = activity.getString(R.string.duration_format, duration)
             
-            val startMin = (startTime / 60).toInt()
-            val startSec = (startTime % 60).toInt()
-            val endMin = (endTime / 60).toInt()
-            val endSec = (endTime % 60).toInt()
+            val relStart = (startTime - minTimeSec).coerceAtLeast(0f)
+            val relEnd = (endTime - minTimeSec).coerceAtLeast(0f)
+            val startMin = (relStart / 60).toInt()
+            val startSec = (relStart % 60).toInt()
+            val endMin = (relEnd / 60).toInt()
+            val endSec = (relEnd % 60).toInt()
             timeRangeText.text = String.format("%d:%02d - %d:%02d", startMin, startSec, endMin, endSec)
             
             val isValid = duration in 5..180
@@ -471,14 +468,13 @@ class ClipManager(
                 
                 // Update SeekBar and time display (only if not seeking and not trimming)
                 if (!isSeeking && !isTrimming) {
-                    val totalDuration = clipResponse.sourceDuration.toFloat()
-                    val progress = if (totalDuration > 0) (currentPos / totalDuration * 1000).toInt() else 0
+                    val progress = (((currentPos - minTimeSec) / windowSpan) * 1000).toInt().coerceIn(0, 1000)
                     
                     // Avoid jitter by only updating if change is significant (>1%) or precise time changed
                     if (kotlin.math.abs(clipSeekBar.progress - progress) > 0) {
                         clipSeekBar.progress = progress
                     }
-                    clipCurrentTime.text = formatTime(currentPos)
+                    clipCurrentTime.text = formatTime((currentPos - minTimeSec).coerceAtLeast(0f))
                 }
                 
                 progressHandler.postDelayed(this, 100)
@@ -490,9 +486,8 @@ class ClipManager(
         clipSeekBar.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
                 if (fromUser) {
-                    val totalDuration = clipResponse.sourceDuration.toFloat()
-                    val seekTime = (progress / 1000f) * totalDuration
-                    clipCurrentTime.text = formatTime(seekTime)
+                    val relTime = (progress / 1000f) * windowSpan
+                    clipCurrentTime.text = formatTime(relTime)
                 }
             }
             
@@ -502,8 +497,7 @@ class ClipManager(
             
             override fun onStopTrackingTouch(seekBar: android.widget.SeekBar?) {
                 seekBar?.let {
-                    val totalDuration = clipResponse.sourceDuration.toFloat()
-                    val seekTime = (it.progress / 1000f) * totalDuration
+                    val seekTime = minTimeSec + (it.progress / 1000f) * windowSpan
                     Log.d("ClipEditor", "clipSeekBar seeking to absolute: $seekTime s")
                     clipPlayer.seekTo((seekTime * 1000).toLong())
                     
@@ -539,13 +533,13 @@ class ClipManager(
             // Constraints (10s - 180s)
             val duration = end - start
             if (duration < 5f) {
-                if (lastMovingThumb == 1) start = (end - 5f).coerceAtLeast(0f)
-                else end = (start + 5f).coerceAtMost(clipResponse.sourceDuration.toFloat())
+                if (lastMovingThumb == 1) start = (end - 5f).coerceAtLeast(minTimeSec)
+                else end = (start + 5f).coerceAtMost(totalSourceDur)
                 
                 // Final boundary verification
                 if (end - start < 5f) {
-                    if (lastMovingThumb == 1) end = (start + 5f).coerceAtMost(clipResponse.sourceDuration.toFloat())
-                    else start = (end - 5f).coerceAtLeast(0f)
+                    if (lastMovingThumb == 1) end = (start + 5f).coerceAtMost(totalSourceDur)
+                    else start = (end - 5f).coerceAtLeast(minTimeSec)
                 }
                 correctionNeeded = true
             } else if (duration > 180f) {
@@ -581,14 +575,12 @@ class ClipManager(
                     Log.d("ClipEditor", "After seek delay: currentPosition=${clipPlayer.position}ms, target=$seekMs")
                 }, 100)
                 
-                // Update video player controls to show ABSOLUTE position during trimming
-                val totalDuration = clipResponse.sourceDuration.toFloat()
-                val absolutePosition = seekPosition
-                
-                val absoluteProgress = if (totalDuration > 0) (absolutePosition / totalDuration * 1000).toInt() else 0
+                // Update video player controls to show position within clip window during trimming
+                val relPosition = (seekPosition - minTimeSec).coerceAtLeast(0f)
+                val absoluteProgress = ((relPosition / windowSpan) * 1000).toInt().coerceIn(0, 1000)
                 clipSeekBar.progress = absoluteProgress
-                clipCurrentTime.text = formatTime(absolutePosition)
-                clipEndTime.text = formatTime(totalDuration)
+                clipCurrentTime.text = formatTime(relPosition)
+                clipEndTime.text = formatTime(windowSpan)
             }
             
             previousSliderStart = start
@@ -765,6 +757,90 @@ class ClipManager(
         dialog.show()
     }
 
+
+
+    private fun tryDirectDvrFallback(
+        dialog: BottomSheetDialog,
+        sheetView: View,
+        channelSlug: String,
+        originalError: String
+    ) {
+        val fallbackUrl = activity.dvrPlaybackUrl ?: activity.currentStreamUrl
+        if (fallbackUrl.isNullOrEmpty()) {
+            dialog.dismiss()
+            Toast.makeText(activity, activity.getString(R.string.clip_error, originalError), Toast.LENGTH_SHORT).show()
+            activity.ivsPlayer?.isMuted = false
+            return
+        }
+
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val client = okhttp3.OkHttpClient.Builder()
+                    .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+                    .readTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+                    .build()
+
+                val req = okhttp3.Request.Builder().url(fallbackUrl).build()
+                val playlistText = client.newCall(req).execute().use { r ->
+                    if (!r.isSuccessful) throw IllegalStateException("HTTP ${r.code}")
+                    r.body?.string() ?: throw IllegalStateException("Playlist vacía")
+                }
+
+                val mediaPlaylistUrl = resolveMediaPlaylistUrl(client, fallbackUrl, playlistText)
+                val mediaText = if (mediaPlaylistUrl == fallbackUrl) {
+                    playlistText
+                } else {
+                    val mReq = okhttp3.Request.Builder().url(mediaPlaylistUrl).build()
+                    client.newCall(mReq).execute().use { r ->
+                        if (!r.isSuccessful) throw IllegalStateException("HTTP ${r.code}")
+                        r.body?.string() ?: throw IllegalStateException("Playlist vacía")
+                    }
+                }
+
+                val parsed = parseHlsSegments(mediaPlaylistUrl, mediaText)
+                val totalSec = parsed.segments.lastOrNull()?.endSec ?: 0f
+                if (totalSec < 5f) {
+                    throw IllegalStateException("Buffer insuficiente (${totalSec.toInt()}s)")
+                }
+
+                val windowMinSec = (totalSec - 180f).coerceAtLeast(0f)
+                val syntheticClip = dev.xacnio.kciktv.shared.data.model.ClipResponse(
+                    id = "local_dvr",
+                    url = mediaPlaylistUrl,
+                    thumbnails = emptyList(),
+                    sourceDuration = totalSec.toInt(),
+                    clip_editor = null
+                )
+
+                withContext(Dispatchers.Main) {
+                    if (!clipEditorShown && !isClipLoadingCancelled) {
+                        clipEditorShown = true
+                        val title = activity.currentChannel?.title ?: channelSlug
+                        transitionToClipEditor(
+                            dialog = dialog,
+                            sheetView = sheetView,
+                            clipResponse = syntheticClip,
+                            token = "",
+                            livestreamSlug = channelSlug,
+                            streamTitle = title,
+                            channelSlug = channelSlug,
+                            isDvrVideo = true,
+                            minTimeSec = windowMinSec
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e("ClipManager", "DVR fallback failed", e)
+                withContext(Dispatchers.Main) {
+                    if (!isClipLoadingCancelled) {
+                        dialog.dismiss()
+                        Toast.makeText(activity, activity.getString(R.string.clip_error, originalError), Toast.LENGTH_SHORT).show()
+                        activity.ivsPlayer?.isMuted = false
+                    }
+                }
+            }
+        }
+    }
 
     private suspend fun downloadAndSaveClipLocally(
         sourceUrl: String,
