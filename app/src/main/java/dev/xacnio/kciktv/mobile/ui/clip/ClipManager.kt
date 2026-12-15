@@ -759,6 +759,34 @@ class ClipManager(
 
 
 
+    private fun resolveUrlSafe(baseUrl: String, relativeOrAbsolute: String): String? {
+        val trimmed = relativeOrAbsolute.trim()
+        if (trimmed.isEmpty()) return null
+        return try {
+            val baseHttp = okhttp3.HttpUrl.parse(baseUrl)
+            if (baseHttp != null) {
+                baseHttp.resolve(trimmed)?.toString()
+            } else {
+                java.net.URI(baseUrl).resolve(trimmed).toString()
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun buildClipHttpClient(readTimeoutSec: Long = 30): okhttp3.OkHttpClient {
+        return okhttp3.OkHttpClient.Builder()
+            .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(readTimeoutSec, java.util.concurrent.TimeUnit.SECONDS)
+            .addInterceptor { chain ->
+                val req = chain.request().newBuilder()
+                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
+                    .build()
+                chain.proceed(req)
+            }
+            .build()
+    }
+
     private fun tryDirectDvrFallback(
         dialog: BottomSheetDialog,
         sheetView: View,
@@ -775,10 +803,7 @@ class ClipManager(
 
         lifecycleScope.launch(Dispatchers.IO) {
             try {
-                val client = okhttp3.OkHttpClient.Builder()
-                    .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
-                    .readTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
-                    .build()
+                val client = buildClipHttpClient(20)
 
                 val req = okhttp3.Request.Builder().url(fallbackUrl).build()
                 val playlistText = client.newCall(req).execute().use { r ->
@@ -786,7 +811,11 @@ class ClipManager(
                     r.body?.string() ?: throw IllegalStateException("Playlist vacía")
                 }
 
-                val mediaPlaylistUrl = resolveMediaPlaylistUrl(client, fallbackUrl, playlistText)
+                if (!playlistText.trimStart().startsWith("#EXTM3U")) {
+                    throw IllegalStateException("Stream no es M3U8 válido")
+                }
+
+                val mediaPlaylistUrl = resolveMediaPlaylistUrl(fallbackUrl, playlistText)
                 val mediaText = if (mediaPlaylistUrl == fallbackUrl) {
                     playlistText
                 } else {
@@ -795,6 +824,10 @@ class ClipManager(
                         if (!r.isSuccessful) throw IllegalStateException("HTTP ${r.code}")
                         r.body?.string() ?: throw IllegalStateException("Playlist vacía")
                     }
+                }
+
+                if (!mediaText.trimStart().startsWith("#EXTM3U")) {
+                    throw IllegalStateException("Sub-playlist no es M3U8 válido")
                 }
 
                 val parsed = parseHlsSegments(mediaPlaylistUrl, mediaText)
@@ -849,11 +882,7 @@ class ClipManager(
         fileNamePrefix: String,
         onProgress: (String) -> Unit
     ): String {
-        val client = okhttp3.OkHttpClient.Builder()
-            .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
-            .build()
-
+        val client = buildClipHttpClient(30)
         val tempDir = java.io.File(activity.cacheDir, "clip_dl_${System.currentTimeMillis()}").apply { mkdirs() }
         val outputTempFile = java.io.File(tempDir, "trimmed_output.mp4")
 
@@ -865,19 +894,20 @@ class ClipManager(
                 throw IllegalStateException("HTTP ${headResp.code}")
             }
 
-            val contentType = headResp.header("Content-Type") ?: ""
-            val isHls = sourceUrl.contains(".m3u8", ignoreCase = true) ||
-                contentType.contains("mpegurl", ignoreCase = true)
+            // Inspect first bytes without consuming body to distinguish M3U8 text from binary MP4/TS
+            val peekBytes = headResp.peekBody(512).bytes()
+            val peekText = String(peekBytes, Charsets.UTF_8).trimStart()
+            val isRealM3u8 = peekText.startsWith("#EXTM3U")
 
             val inputTempFile: java.io.File
             val localTrimStartUs: Long
             val localTrimEndUs: Long
 
-            if (isHls) {
+            if (isRealM3u8) {
                 val playlistText = headResp.body?.string() ?: throw IllegalStateException("Playlist vacía")
                 headResp.close()
 
-                val mediaPlaylistUrl = resolveMediaPlaylistUrl(client, sourceUrl, playlistText)
+                val mediaPlaylistUrl = resolveMediaPlaylistUrl(sourceUrl, playlistText)
                 val mediaPlaylistText = if (mediaPlaylistUrl == sourceUrl) {
                     playlistText
                 } else {
@@ -888,19 +918,32 @@ class ClipManager(
                     }
                 }
 
+                if (!mediaPlaylistText.trimStart().startsWith("#EXTM3U")) {
+                    throw IllegalStateException("Playlist HLS inválida")
+                }
+
                 val parsed = parseHlsSegments(mediaPlaylistUrl, mediaPlaylistText)
                 if (parsed.segments.isEmpty()) {
                     throw IllegalStateException("No se encontraron segmentos de video")
                 }
 
-                val windowStart = (startTimeSec - 2.0f).coerceAtLeast(0f)
-                val windowEnd = endTimeSec + 1.5f
-                val selected = parsed.segments.filter { it.endSec >= windowStart && it.startSec <= windowEnd }
-                    .ifEmpty { parsed.segments }
+                val totalPlaylistSec = parsed.segments.last().endSec
+                val targetDurSec = (endTimeSec - startTimeSec).coerceAtLeast(5f)
+                val clampedEnd = endTimeSec.coerceAtMost(totalPlaylistSec)
+                val clampedStart = startTimeSec.coerceIn(0f, (clampedEnd - 1f).coerceAtLeast(0f))
+
+                val windowStart = (clampedStart - 2.0f).coerceAtLeast(0f)
+                val windowEnd = clampedEnd + 1.5f
+                var selected = parsed.segments.filter { it.endSec >= windowStart && it.startSec <= windowEnd }
+                if (selected.isEmpty()) {
+                    // Fallback: take trailing segments covering targetDurSec
+                    val fallbackStart = (totalPlaylistSec - targetDurSec - 2.0f).coerceAtLeast(0f)
+                    selected = parsed.segments.filter { it.endSec >= fallbackStart }.ifEmpty { parsed.segments }
+                }
 
                 val firstSegStartSec = selected.first().startSec
-                localTrimStartUs = ((startTimeSec - firstSegStartSec).coerceAtLeast(0f) * 1_000_000f).toLong()
-                localTrimEndUs = ((endTimeSec - firstSegStartSec).coerceAtLeast(0.5f) * 1_000_000f).toLong()
+                localTrimStartUs = ((clampedStart - firstSegStartSec).coerceAtLeast(0f) * 1_000_000f).toLong()
+                localTrimEndUs = localTrimStartUs + (targetDurSec * 1_000_000f).toLong()
 
                 val ext = if (parsed.initSegmentUrl != null) ".mp4" else ".ts"
                 inputTempFile = java.io.File(tempDir, "raw_input$ext")
@@ -930,7 +973,10 @@ class ClipManager(
                     }
                 }
             } else {
-                inputTempFile = java.io.File(tempDir, "raw_input.mp4")
+                // Direct binary video stream (.mp4 or .ts)
+                val isMpegTs = peekBytes.isNotEmpty() && peekBytes[0] == 0x47.toByte()
+                val ext = if (isMpegTs) ".ts" else ".mp4"
+                inputTempFile = java.io.File(tempDir, "raw_input$ext")
                 headResp.use { resp ->
                     val body = resp.body ?: throw IllegalStateException("Respuesta vacía")
                     val totalBytes = body.contentLength()
@@ -941,6 +987,9 @@ class ClipManager(
                             val buf = ByteArray(16 * 1024)
                             var read: Int
                             while (input.read(buf).also { read = it } != -1) {
+                                if (kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive == false) {
+                                    throw kotlinx.coroutines.CancellationException()
+                                }
                                 fos.write(buf, 0, read)
                                 downloaded += read
                                 if (totalBytes > 0) {
@@ -963,7 +1012,7 @@ class ClipManager(
             onProgress("Procesando MP4...")
             val finalFileToSave = try {
                 trimMediaToMp4(inputTempFile, outputTempFile, localTrimStartUs, localTrimEndUs)
-                outputTempFile
+                if (outputTempFile.exists() && outputTempFile.length() > 0L) outputTempFile else throw IllegalStateException("MP4 vacío")
             } catch (e: Exception) {
                 Log.w("ClipEditor", "Trim failed, checking raw mp4 fallback: ${e.message}")
                 if (inputTempFile.name.endsWith(".mp4") && inputTempFile.length() > 0L) {
@@ -984,20 +1033,23 @@ class ClipManager(
     private data class HlsSegment(val url: String, val startSec: Float, val endSec: Float)
     private data class HlsPlaylist(val initSegmentUrl: String?, val segments: List<HlsSegment>)
 
-    private fun resolveMediaPlaylistUrl(client: okhttp3.OkHttpClient, baseUrl: String, playlistText: String): String {
+    private fun resolveMediaPlaylistUrl(baseUrl: String, playlistText: String): String {
         val lines = playlistText.lines().map { it.trim() }
         var bestBandwidth = -1L
         var bestUrl: String? = null
-        var pendingBandwidth = 0L
+        var pendingBandwidth = -1L
 
         for (line in lines) {
             if (line.startsWith("#EXT-X-STREAM-INF:")) {
-                val match = Regex("BANDWIDTH=(\\d+)").find(line)
+                val match = Regex("BANDWIDTH=(\d+)").find(line)
                 pendingBandwidth = match?.groupValues?.get(1)?.toLongOrNull() ?: 0L
             } else if (line.isNotEmpty() && !line.startsWith("#")) {
                 if (pendingBandwidth >= 0L && pendingBandwidth >= bestBandwidth) {
-                    bestBandwidth = pendingBandwidth
-                    bestUrl = java.net.URI(baseUrl).resolve(line).toString()
+                    val resolved = resolveUrlSafe(baseUrl, line)
+                    if (resolved != null) {
+                        bestBandwidth = pendingBandwidth
+                        bestUrl = resolved
+                    }
                 }
                 pendingBandwidth = -1L
             }
@@ -1006,7 +1058,6 @@ class ClipManager(
     }
 
     private fun parseHlsSegments(baseUrl: String, playlistText: String): HlsPlaylist {
-        val baseUri = java.net.URI(baseUrl)
         var initUrl: String? = null
         val segments = mutableListOf<HlsSegment>()
         var currentStart = 0f
@@ -1016,9 +1067,9 @@ class ClipManager(
             val line = rawLine.trim()
             when {
                 line.startsWith("#EXT-X-MAP:") -> {
-                    val uriMatch = Regex("URI=\"([^\"]+)\"").find(line)
+                    val uriMatch = Regex("URI="([^"]+)"").find(line)
                     if (uriMatch != null) {
-                        initUrl = baseUri.resolve(uriMatch.groupValues[1]).toString()
+                        initUrl = resolveUrlSafe(baseUrl, uriMatch.groupValues[1]) ?: initUrl
                     }
                 }
                 line.startsWith("#EXTINF:") -> {
@@ -1026,10 +1077,12 @@ class ClipManager(
                     pendingDur = durStr.toFloatOrNull() ?: 2.0f
                 }
                 line.isNotEmpty() && !line.startsWith("#") -> {
-                    val segUrl = baseUri.resolve(line).toString()
-                    val dur = if (pendingDur > 0f) pendingDur else 2.0f
-                    segments.add(HlsSegment(segUrl, currentStart, currentStart + dur))
-                    currentStart += dur
+                    val segUrl = resolveUrlSafe(baseUrl, line)
+                    if (segUrl != null) {
+                        val dur = if (pendingDur > 0f) pendingDur else 2.0f
+                        segments.add(HlsSegment(segUrl, currentStart, currentStart + dur))
+                        currentStart += dur
+                    }
                     pendingDur = 0f
                 }
             }
@@ -1056,7 +1109,7 @@ class ClipManager(
             )
 
             val trackIndexMap = HashMap<Int, Int>()
-            var maxBufferSize = 512 * 1024
+            var maxBufferSize = 2 * 1024 * 1024
 
             for (i in 0 until trackCount) {
                 val format = extractor.getTrackFormat(i)
@@ -1082,23 +1135,39 @@ class ClipManager(
             val buffer = java.nio.ByteBuffer.allocate(maxBufferSize)
             val bufferInfo = android.media.MediaCodec.BufferInfo()
             var basePtsUs = -1L
+            val targetDurationUs = (endUs - startUs).coerceAtLeast(1_000_000L)
+            val lastPtsByTrack = HashMap<Int, Long>()
 
             while (true) {
                 val sampleTrack = extractor.sampleTrackIndex
                 if (sampleTrack < 0) break
 
                 val sampleTime = extractor.sampleTime
-                if (sampleTime > endUs) break
+                if (sampleTime < 0L) break
 
                 val sampleSize = extractor.readSampleData(buffer, 0)
                 if (sampleSize < 0) break
 
                 val dstTrack = trackIndexMap[sampleTrack]
                 if (dstTrack != null) {
-                    if (basePtsUs < 0L) basePtsUs = sampleTime
+                    if (basePtsUs < 0L) {
+                        basePtsUs = sampleTime
+                    }
+                    val relPts = sampleTime - basePtsUs
+                    if (relPts < 0L) {
+                        extractor.advance()
+                        continue
+                    }
+                    if (relPts > targetDurationUs + (startUs - basePtsUs).coerceAtLeast(0L)) {
+                        break
+                    }
+                    val prevPts = lastPtsByTrack[dstTrack] ?: -1L
+                    val safePts = if (relPts <= prevPts) prevPts + 1L else relPts
+                    lastPtsByTrack[dstTrack] = safePts
+
                     bufferInfo.offset = 0
                     bufferInfo.size = sampleSize
-                    bufferInfo.presentationTimeUs = (sampleTime - basePtsUs).coerceAtLeast(0L)
+                    bufferInfo.presentationTimeUs = safePts
                     bufferInfo.flags = extractor.sampleFlags
                     muxer.writeSampleData(dstTrack, buffer, bufferInfo)
                 }
@@ -1139,13 +1208,19 @@ class ClipManager(
             contentValues.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
             resolver.update(uri, contentValues, null, null)
         } else {
-            @Suppress("DEPRECATION")
-            val moviesDir = java.io.File(
-                android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MOVIES),
-                "KCIKTV"
-            )
-            if (!moviesDir.exists()) moviesDir.mkdirs()
-            val destFile = java.io.File(moviesDir, fileName)
+            val targetDir = try {
+                @Suppress("DEPRECATION")
+                val publicDir = java.io.File(
+                    android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MOVIES),
+                    "KCIKTV"
+                )
+                if (!publicDir.exists()) publicDir.mkdirs()
+                if (publicDir.canWrite()) publicDir else activity.getExternalFilesDir(android.os.Environment.DIRECTORY_MOVIES)!!
+            } catch (_: Exception) {
+                activity.getExternalFilesDir(android.os.Environment.DIRECTORY_MOVIES)!!
+            }
+            if (!targetDir.exists()) targetDir.mkdirs()
+            val destFile = java.io.File(targetDir, fileName)
             sourceFile.copyTo(destFile, overwrite = true)
             android.media.MediaScannerConnection.scanFile(
                 activity,
