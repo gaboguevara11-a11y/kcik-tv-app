@@ -916,7 +916,7 @@ class ClipManager(
 
         for (line in lines) {
             if (line.startsWith("#EXT-X-STREAM-INF:")) {
-                val match = Regex("BANDWIDTH=(\d+)").find(line)
+                val match = Regex("BANDWIDTH=(\\d+)").find(line)
                 pendingBandwidth = match?.groupValues?.get(1)?.toLongOrNull() ?: 0L
             } else if (line.isNotEmpty() && !line.startsWith("#")) {
                 if (pendingBandwidth >= 0L && pendingBandwidth >= bestBandwidth) {
