@@ -1917,6 +1917,9 @@ class MobilePlayerActivity : FragmentActivity() {
             true
         }
         
+        binding.floatingChatToggleButton.setOnClickListener {
+            fullscreenToggleManager.toggleFloatingChatOverlay()
+        }
         binding.theatreModeButton.setOnClickListener {
             if (!fullscreenToggleManager.isTheatreMode) {
                 fullscreenToggleManager.enterTheatreMode()

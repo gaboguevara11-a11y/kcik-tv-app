@@ -20,16 +20,24 @@ class FloatingChatOverlayManager(private val activity: MobilePlayerActivity) {
     private var borderView: OverlayBorderView? = null
     private var isAttached = false
 
+    fun isOverlayAttached(): Boolean = isAttached
+
     fun hideClutterInNormalChat() {
         binding.quickEmoteBarContainer.visibility = View.GONE
         binding.chatInput.visibility = View.GONE
     }
 
     fun attach() {
-        val rootW = binding.root.width.takeIf { it > 0 } ?: activity.resources.displayMetrics.widthPixels
-        val rootH = binding.root.height.takeIf { it > 0 } ?: activity.resources.displayMetrics.heightPixels
-        val density = activity.resources.displayMetrics.density
+        val rootW = binding.root.width
+        val rootH = binding.root.height
+        if (rootW <= 0 || rootH <= 0) {
+            binding.root.post {
+                if (prefs.chatOverlayEnabled) attach()
+            }
+            return
+        }
 
+        val density = activity.resources.displayMetrics.density
         val boxW = (rootW * prefs.chatOverlayWidthPercent).toInt().coerceIn((rootW * 0.15f).toInt(), (rootW * 0.90f).toInt())
         val boxH = (rootH * prefs.chatOverlayHeightPercent).toInt().coerceIn((rootH * 0.15f).toInt(), (rootH * 0.95f).toInt())
         val boxX = (rootW * prefs.chatOverlayXPercent).toInt().coerceIn(0, (rootW - boxW).coerceAtLeast(0))
@@ -47,10 +55,12 @@ class FloatingChatOverlayManager(private val activity: MobilePlayerActivity) {
         binding.sideChatContainer.layoutParams = sideParams
         binding.sideChatContainer.translationX = 0f
         binding.sideChatContainer.translationY = 0f
+        binding.sideChatContainer.visibility = View.VISIBLE
         binding.sideChatContainer.elevation = 16f * density
         binding.sideChatContainer.setBackgroundColor(Color.TRANSPARENT)
         binding.sideChatContainer.bringToFront()
 
+        binding.chatContainer.visibility = View.VISIBLE
         binding.chatContainer.setBackgroundColor(Color.TRANSPARENT)
         binding.chatListContainer.setBackgroundColor(Color.TRANSPARENT)
         binding.chatRecyclerView.setBackgroundColor(Color.TRANSPARENT)
@@ -86,15 +96,19 @@ class FloatingChatOverlayManager(private val activity: MobilePlayerActivity) {
         borderView = null
 
         if (isAttached) {
+            val rootW = binding.root.width.takeIf { it > 0 } ?: activity.resources.displayMetrics.widthPixels
             val sideParams = binding.sideChatContainer.layoutParams as ConstraintLayout.LayoutParams
             sideParams.startToStart = ConstraintLayout.LayoutParams.UNSET
             sideParams.endToEnd = ConstraintLayout.LayoutParams.PARENT_ID
             sideParams.topToTop = ConstraintLayout.LayoutParams.PARENT_ID
             sideParams.bottomToBottom = ConstraintLayout.LayoutParams.PARENT_ID
+            sideParams.width = activity.fullscreenToggleManager.getSideChatWidth(rootW)
             sideParams.height = 0
             sideParams.marginStart = 0
             sideParams.topMargin = 0
             binding.sideChatContainer.layoutParams = sideParams
+            binding.sideChatContainer.translationX = 0f
+            binding.sideChatContainer.translationY = 0f
             binding.sideChatContainer.elevation = 0f
             binding.chatContainer.setBackgroundColor(Color.parseColor("#0f0f0f"))
             binding.chatInputRoot.visibility = View.VISIBLE
@@ -166,7 +180,7 @@ class FloatingChatOverlayManager(private val activity: MobilePlayerActivity) {
 
         private fun scheduleHide() {
             handler.removeCallbacks(hideRunnable)
-            handler.postDelayed(hideRunnable, 2000L)
+            handler.postDelayed(hideRunnable, 2200L)
         }
 
         override fun onDraw(canvas: Canvas) {
@@ -205,7 +219,12 @@ class FloatingChatOverlayManager(private val activity: MobilePlayerActivity) {
                     val w = width.toFloat()
                     val h = height.toFloat()
 
-                    if (showBorder && x >= w - settingsTapSize && y <= settingsTapSize) {
+                    if (!showBorder) {
+                        showTemporarily()
+                        return false
+                    }
+
+                    if (x >= w - settingsTapSize && y <= settingsTapSize) {
                         scheduleHide()
                         activity.showChatSettingsSheet()
                         return true
@@ -225,24 +244,19 @@ class FloatingChatOverlayManager(private val activity: MobilePlayerActivity) {
                     startW = p.width.takeIf { it > 0 } ?: width
                     startH = p.height.takeIf { it > 0 } ?: height
 
+                    parent?.requestDisallowInterceptTouchEvent(true)
                     if (edges != 0) {
                         mode = 2
                         resizeEdges = edges
-                        showBorder = true
                         cancelHide()
                         invalidate()
                         return true
                     }
 
-                    if (showBorder) {
-                        mode = 1
-                        cancelHide()
-                        invalidate()
-                        return true
-                    }
-
-                    showTemporarily()
-                    return false
+                    mode = 1
+                    cancelHide()
+                    invalidate()
+                    return true
                 }
 
                 MotionEvent.ACTION_MOVE -> {
@@ -267,20 +281,24 @@ class FloatingChatOverlayManager(private val activity: MobilePlayerActivity) {
                         var newH = startH
 
                         if ((resizeEdges and 1) != 0) {
-                            val clampedW = (startW - dx).coerceIn(minW, maxW)
-                            newX = (startX + (startW - clampedW)).coerceIn(0, (rootW - clampedW).coerceAtLeast(0))
+                            val maxLeftW = (startX + startW).coerceAtMost(maxW).coerceAtLeast(minW)
+                            val clampedW = (startW - dx).coerceIn(minW, maxLeftW)
+                            newX = (startX + startW - clampedW).coerceAtLeast(0)
                             newW = clampedW
                         }
                         if ((resizeEdges and 4) != 0) {
-                            newW = (startW + dx).coerceIn(minW, (rootW - newX).coerceAtMost(maxW))
+                            val maxRightW = (rootW - newX).coerceAtMost(maxW).coerceAtLeast(minW)
+                            newW = (startW + dx).coerceIn(minW, maxRightW)
                         }
                         if ((resizeEdges and 2) != 0) {
-                            val clampedH = (startH - dy).coerceIn(minH, maxH)
-                            newY = (startY + (startH - clampedH)).coerceIn(0, (rootH - clampedH).coerceAtLeast(0))
+                            val maxTopH = (startY + startH).coerceAtMost(maxH).coerceAtLeast(minH)
+                            val clampedH = (startH - dy).coerceIn(minH, maxTopH)
+                            newY = (startY + startH - clampedH).coerceAtLeast(0)
                             newH = clampedH
                         }
                         if ((resizeEdges and 8) != 0) {
-                            newH = (startH + dy).coerceIn(minH, (rootH - newY).coerceAtMost(maxH))
+                            val maxBottomH = (rootH - newY).coerceAtMost(maxH).coerceAtLeast(minH)
+                            newH = (startH + dy).coerceIn(minH, maxBottomH)
                         }
 
                         p.marginStart = newX
@@ -294,6 +312,7 @@ class FloatingChatOverlayManager(private val activity: MobilePlayerActivity) {
                 }
 
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    parent?.requestDisallowInterceptTouchEvent(false)
                     if (mode != 0) {
                         mode = 0
                         resizeEdges = 0

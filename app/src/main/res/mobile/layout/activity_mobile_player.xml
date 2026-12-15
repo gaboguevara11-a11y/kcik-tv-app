@@ -871,6 +871,18 @@
                         app:tint="#FFFFFF" />
 
                     <ImageButton
+                        android:id="@+id/floatingChatToggleButton"
+                        android:layout_width="36dp"
+                        android:layout_height="36dp"
+                        android:layout_marginStart="4dp"
+                        android:background="@drawable/bg_item_ripple"
+                        android:padding="8dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/ic_chat"
+                        android:visibility="gone"
+                        app:tint="#FFFFFF" />
+
+                    <ImageButton
                         android:id="@+id/theatreModeButton"
                         android:layout_width="36dp"
                         android:layout_height="36dp"
