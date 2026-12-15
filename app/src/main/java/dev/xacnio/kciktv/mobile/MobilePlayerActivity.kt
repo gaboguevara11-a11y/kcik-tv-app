@@ -1931,6 +1931,25 @@ class MobilePlayerActivity : FragmentActivity() {
         binding.muteButton.setOnClickListener {
             toggleMute()
         }
+        // Audio Compressor HUD button
+        val updateCompressorIcon = {
+            val enabled = prefs.audioCompressorEnabled
+            val tintColor = if (enabled) android.graphics.Color.parseColor("#53FC18") else android.graphics.Color.WHITE
+            binding.audioCompressorButton.imageTintList = android.content.res.ColorStateList.valueOf(tintColor)
+            binding.audioCompressorButton.alpha = if (enabled) 1.0f else 0.75f
+        }
+        updateCompressorIcon()
+        binding.audioCompressorButton.setOnClickListener {
+            if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.P) {
+                Toast.makeText(this, "Requiere Android 9 o superior", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            prefs.audioCompressorEnabled = !prefs.audioCompressorEnabled
+            playerManager.updateAudioProcessing()
+            updateCompressorIcon()
+            val statusText = if (prefs.audioCompressorEnabled) "Compresor de audio: ON" else "Compresor de audio: OFF"
+            Toast.makeText(this, statusText, Toast.LENGTH_SHORT).show()
+        }
         // Quality badge tap to open quality selector
         binding.videoQualityBadge.setOnClickListener {
             val mode = vodManager.currentPlaybackMode

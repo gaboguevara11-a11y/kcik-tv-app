@@ -636,7 +636,7 @@ class PlayerManager(
 
         // Power optimization: if EQ is fully flat, release any existing processor and skip.
         // (Noise reduction runs via RNNoise on the decoded PCM, independent of DynamicsProcessing.)
-        if (CustomEqDialogManager(activity, prefs).allEqSettingsFlat()) {
+        if (CustomEqDialogManager(activity, prefs).allEqSettingsFlat() && !prefs.audioCompressorEnabled) {
             if (audioProcessor != null) {
                 try {
                     audioProcessor?.enabled = false
@@ -682,7 +682,11 @@ class PlayerManager(
             audioProcessor?.let { processor ->
                 if (!processor.enabled) processor.enabled = true
                 
-                val limiter = DynamicsProcessing.Limiter(true, true, 0, 1f, 50f, 10f, -0.1f, 0f)
+                val limiter = if (prefs.audioCompressorEnabled) {
+                    DynamicsProcessing.Limiter(true, true, 0, 1f, 30f, 10f, -1.0f, 2.0f)
+                } else {
+                    DynamicsProcessing.Limiter(true, true, 0, 1f, 50f, 10f, -0.1f, 0f)
+                }
                 processor.setLimiterAllChannelsTo(limiter)
                 processor.setInputGainAllChannelsTo(prefs.eqPreAmpGain)
                 
@@ -714,15 +718,27 @@ class PlayerManager(
      *         kneeWidth, noiseGateThreshold, expanderRatio, preGain, postGain)
      */
     private fun applyNoiseReduction(processor: DynamicsProcessing) {
-        // Noise reduction is now handled by RNNoise (AudioNrTap, on the decoded PCM),
-        // which is far more effective than a multi-band expander. Keep the MBC stage
-        // fully neutral so it never double-gates the already-denoised signal.
+        // Noise reduction is handled by RNNoise (AudioNrTap).
+        // Use the 4-band MBC stage for the real-time Audio Compressor when enabled,
+        // otherwise keep it neutral.
         val cutoffs = floatArrayOf(150f, 1000f, 4000f, 20000f)
-        for (i in cutoffs.indices) {
-            val band = DynamicsProcessing.MbcBand(
-                true, cutoffs[i], 5f, 120f, 1f, 0f, 0f, -100f, 1f, 0f, 0f
+        if (prefs.audioCompressorEnabled) {
+            val bands = listOf(
+                DynamicsProcessing.MbcBand(true, 150f, 10f, 120f, 3.5f, -24f, 6f, -90f, 1f, 2.0f, 0.0f),
+                DynamicsProcessing.MbcBand(true, 1000f, 5f, 100f, 4.0f, -24f, 6f, -90f, 1f, 6.0f, 1.5f),
+                DynamicsProcessing.MbcBand(true, 4000f, 5f, 100f, 4.0f, -24f, 6f, -90f, 1f, 6.0f, 1.5f),
+                DynamicsProcessing.MbcBand(true, 20000f, 3f, 80f, 5.0f, -22f, 6f, -90f, 1f, 3.0f, 0.0f)
             )
-            processor.setMbcBandAllChannelsTo(i, band)
+            for (i in bands.indices) {
+                processor.setMbcBandAllChannelsTo(i, bands[i])
+            }
+        } else {
+            for (i in cutoffs.indices) {
+                val band = DynamicsProcessing.MbcBand(
+                    true, cutoffs[i], 5f, 120f, 1f, 0f, 0f, -100f, 1f, 0f, 0f
+                )
+                processor.setMbcBandAllChannelsTo(i, band)
+            }
         }
     }
 

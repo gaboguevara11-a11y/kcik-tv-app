@@ -223,6 +223,10 @@ class AppPreferences(private val context: Context) {
     var noiseReductionLevel: Int
         get() = prefs.getInt("noise_reduction_level", 0)
         set(value) = prefs.edit().putInt("noise_reduction_level", value.coerceIn(0, 4)).apply()
+
+    var audioCompressorEnabled: Boolean
+        get() = prefs.getBoolean("audio_compressor_enabled", false)
+        set(value) = prefs.edit().putBoolean("audio_compressor_enabled", value).apply()
         
     // Custom EQ Settings (Gain in dB)
     var eqBassGain: Float
