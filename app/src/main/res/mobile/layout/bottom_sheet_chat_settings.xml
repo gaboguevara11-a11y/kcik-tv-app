@@ -670,6 +670,60 @@
                                 android:layout_marginTop="2dp"
                                 android:paddingHorizontal="0dp" />
                         </LinearLayout>
+                  <!-- Floating Chat Overlay Toggle -->
+                  <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:paddingVertical="8dp">
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:layout_height="wrap_content"
+                    android:text="Chat overlay flotante"
+                    android:textColor="#FFFFFF"
+                    android:textSize="14sp" />
+                <Switch
+                    android:id="@+id/switchChatOverlay"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
+            </LinearLayout>
+                        
+                      <!-- Side Chat Width (Landscape) -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingVertical="4dp">
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical">
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_weight="1"
+                        android:layout_height="wrap_content"
+                        android:text="Ancho del chat (horizontal)"
+                        android:textColor="#FFFFFF"
+                        android:textSize="14sp" />
+                    <TextView
+                        android:id="@+id/textValueSideChatWidth"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        tools:text="30%"
+                        android:textColor="#53FC18"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+                <SeekBar
+                    android:id="@+id/seekBarSideChatWidth"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:paddingHorizontal="0dp" />
+            </LinearLayout>
                     </LinearLayout>
 
                     <!-- SECTION HEADER: Features -->

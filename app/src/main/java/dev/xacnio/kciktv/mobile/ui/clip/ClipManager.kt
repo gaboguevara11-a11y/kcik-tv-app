@@ -116,8 +116,7 @@ class ClipManager(
             val token = prefs.authToken
             if (token.isNullOrEmpty()) {
                 withContext(Dispatchers.Main) {
-                    dialog.dismiss()
-                    Toast.makeText(activity, activity.getString(R.string.clip_login_required), Toast.LENGTH_SHORT).show()
+                    tryDirectDvrFallback(dialog, sheetView, channel.slug, "No session token")
                 }
                 return@launch
             }
@@ -187,9 +186,7 @@ class ClipManager(
                              }
                         } else {
                             if (!isClipLoadingCancelled) {
-                                dialog.dismiss()
-                                Toast.makeText(activity, activity.getString(R.string.clip_error, code.toString()), Toast.LENGTH_SHORT).show()
-                                activity.ivsPlayer?.isMuted = false
+                                tryDirectDvrFallback(dialog, sheetView, channelSlug.ifEmpty { targetId }, "HTTP $code")
                             }
                         }
                     } catch (e: Exception) {
@@ -203,9 +200,7 @@ class ClipManager(
                 }.onFailure { e ->
                     Log.e("ClipManager", "Clip creation failed", e)
                     if (!isClipLoadingCancelled) {
-                        dialog.dismiss()
-                        Toast.makeText(activity, activity.getString(R.string.clip_error, e.message), Toast.LENGTH_SHORT).show()
-                        activity.ivsPlayer?.isMuted = false
+                        tryDirectDvrFallback(dialog, sheetView, channelSlug.ifEmpty { targetId }, e.message ?: "Error")
                     }
                 }
             }
@@ -220,7 +215,8 @@ class ClipManager(
         livestreamSlug: String,
         streamTitle: String,
         channelSlug: String,
-        isDvrVideo: Boolean
+        isDvrVideo: Boolean,
+        minTimeSec: Float = 0f
     ) {
         // ===== TRANSITION: Hide shimmer, show content =====
         val shimmerContainer = sheetView.findViewById<View>(R.id.clipLoadingShimmer)
@@ -290,9 +286,10 @@ class ClipManager(
         }
 
         // Initialize startTime/endTime with safe values
-        val totalSourceDur = clipResponse.sourceDuration.toFloat()
+        val totalSourceDur = clipResponse.sourceDuration.toFloat().coerceAtLeast(minTimeSec + 5f)
+        val windowSpan = (totalSourceDur - minTimeSec).coerceAtLeast(5f)
         // Default to last 60 seconds
-        val defaultStart = (totalSourceDur - 60f).coerceAtLeast(0f)
+        val defaultStart = (totalSourceDur - 60f).coerceAtLeast(minTimeSec)
         var startTime = defaultStart
         var endTime: Float
 
@@ -330,11 +327,10 @@ class ClipManager(
                     clipPlayer.play()
                     
                     // Force update UI for initial state
-                    val totalDuration = clipResponse.sourceDuration.toFloat()
-                    val progress = if (totalDuration > 0) (playStartSec / totalDuration * 1000).toInt() else 0
+                    val progress = (((playStartSec - minTimeSec) / windowSpan) * 1000).toInt().coerceIn(0, 1000)
                     clipSeekBar.progress = progress
-                    clipCurrentTime.text = formatTime(playStartSec) 
-                    clipEndTime.text = formatTime(totalDuration)
+                    clipCurrentTime.text = formatTime((playStartSec - minTimeSec).coerceAtLeast(0f))
+                    clipEndTime.text = formatTime(windowSpan)
                 }
                 
                 if (state == com.amazonaws.ivs.player.Player.State.PLAYING) {
@@ -357,12 +353,12 @@ class ClipManager(
         })
         
         // Initial Slider Values (Defensive)
-        val totalDur = clipResponse.sourceDuration.toFloat().coerceAtLeast(10f)
-        rangeSlider.valueFrom = 0f
+        val totalDur = totalSourceDur
+        rangeSlider.valueFrom = minTimeSec
         rangeSlider.valueTo = totalDur
-        rangeSlider.setMinSeparationValue(10f)
+        rangeSlider.setMinSeparationValue(5f)
         
-        val safeStart = defaultStart.coerceIn(0f, totalDur - 10f)
+        val safeStart = defaultStart.coerceIn(minTimeSec, totalDur - 5f)
         val safeEnd = totalDur
         rangeSlider.setValues(safeStart, safeEnd)
         
@@ -372,21 +368,20 @@ class ClipManager(
         // Update clip time display based on trim range
         fun updateClipTimeDisplay() {
             clipEndTime.text = formatTime(endTime - startTime)
-            clipTrimStartTime.text = formatTime(startTime)
-            clipTrimEndTime.text = formatTime(endTime)
+            clipTrimStartTime.text = formatTime((startTime - minTimeSec).coerceAtLeast(0f))
+            clipTrimEndTime.text = formatTime((endTime - minTimeSec).coerceAtLeast(0f))
         }
         
         // Update trim markers on seekbar
         fun updateTrimMarkers() {
             val doUpdate = {
-                val totalDuration = clipResponse.sourceDuration.toFloat()
                 val containerWidth = seekBarContainer.width
                 val padding = clipSeekBar.paddingStart + clipSeekBar.paddingEnd
                 val usableWidth = containerWidth - padding
                 
-                if (totalDuration > 10f && usableWidth > 0) {
-                    val startX = (startTime / totalDuration * usableWidth + clipSeekBar.paddingStart).toInt()
-                    val endX = (endTime / totalDuration * usableWidth + clipSeekBar.paddingStart).toInt()
+                if (windowSpan > 4f && usableWidth > 0) {
+                    val startX = (((startTime - minTimeSec) / windowSpan) * usableWidth + clipSeekBar.paddingStart).toInt()
+                    val endX = (((endTime - minTimeSec) / windowSpan) * usableWidth + clipSeekBar.paddingStart).toInt()
                     
                     // Position start marker
                     val startParams = trimStartMarker.layoutParams as android.widget.FrameLayout.LayoutParams
@@ -425,15 +420,23 @@ class ClipManager(
             val duration = (endTime - startTime).toInt()
             durationText.text = activity.getString(R.string.duration_format, duration)
             
-            val startMin = (startTime / 60).toInt()
-            val startSec = (startTime % 60).toInt()
-            val endMin = (endTime / 60).toInt()
-            val endSec = (endTime % 60).toInt()
+            val relStart = (startTime - minTimeSec).coerceAtLeast(0f)
+            val relEnd = (endTime - minTimeSec).coerceAtLeast(0f)
+            val startMin = (relStart / 60).toInt()
+            val startSec = (relStart % 60).toInt()
+            val endMin = (relEnd / 60).toInt()
+            val endSec = (relEnd % 60).toInt()
             timeRangeText.text = String.format("%d:%02d - %d:%02d", startMin, startSec, endMin, endSec)
             
-            val isValid = duration in 15..180
+            val isValid = duration in 5..180
             btnPublish.isEnabled = isValid
             btnPublish.alpha = if (isValid) 1.0f else 0.5f
+            btnPublish.backgroundTintList = android.content.res.ColorStateList.valueOf(
+                android.graphics.Color.parseColor(if (isValid) "#53FC18" else "#333333")
+            )
+            btnPublish.setTextColor(
+                android.graphics.Color.parseColor(if (isValid) "#000000" else "#AAAAAA")
+            )
             
             updateClipTimeDisplay()
             updateTrimMarkers()
@@ -465,14 +468,13 @@ class ClipManager(
                 
                 // Update SeekBar and time display (only if not seeking and not trimming)
                 if (!isSeeking && !isTrimming) {
-                    val totalDuration = clipResponse.sourceDuration.toFloat()
-                    val progress = if (totalDuration > 0) (currentPos / totalDuration * 1000).toInt() else 0
+                    val progress = (((currentPos - minTimeSec) / windowSpan) * 1000).toInt().coerceIn(0, 1000)
                     
                     // Avoid jitter by only updating if change is significant (>1%) or precise time changed
                     if (kotlin.math.abs(clipSeekBar.progress - progress) > 0) {
                         clipSeekBar.progress = progress
                     }
-                    clipCurrentTime.text = formatTime(currentPos)
+                    clipCurrentTime.text = formatTime((currentPos - minTimeSec).coerceAtLeast(0f))
                 }
                 
                 progressHandler.postDelayed(this, 100)
@@ -484,9 +486,8 @@ class ClipManager(
         clipSeekBar.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
                 if (fromUser) {
-                    val totalDuration = clipResponse.sourceDuration.toFloat()
-                    val seekTime = (progress / 1000f) * totalDuration
-                    clipCurrentTime.text = formatTime(seekTime)
+                    val relTime = (progress / 1000f) * windowSpan
+                    clipCurrentTime.text = formatTime(relTime)
                 }
             }
             
@@ -496,8 +497,7 @@ class ClipManager(
             
             override fun onStopTrackingTouch(seekBar: android.widget.SeekBar?) {
                 seekBar?.let {
-                    val totalDuration = clipResponse.sourceDuration.toFloat()
-                    val seekTime = (it.progress / 1000f) * totalDuration
+                    val seekTime = minTimeSec + (it.progress / 1000f) * windowSpan
                     Log.d("ClipEditor", "clipSeekBar seeking to absolute: $seekTime s")
                     clipPlayer.seekTo((seekTime * 1000).toLong())
                     
@@ -532,14 +532,14 @@ class ClipManager(
 
             // Constraints (10s - 180s)
             val duration = end - start
-            if (duration < 10f) {
-                if (lastMovingThumb == 1) start = (end - 10f).coerceAtLeast(0f)
-                else end = (start + 10f).coerceAtMost(clipResponse.sourceDuration.toFloat())
+            if (duration < 5f) {
+                if (lastMovingThumb == 1) start = (end - 5f).coerceAtLeast(minTimeSec)
+                else end = (start + 5f).coerceAtMost(totalSourceDur)
                 
                 // Final boundary verification
-                if (end - start < 10f) {
-                    if (lastMovingThumb == 1) end = (start + 10f).coerceAtMost(clipResponse.sourceDuration.toFloat())
-                    else start = (end - 10f).coerceAtLeast(0f)
+                if (end - start < 5f) {
+                    if (lastMovingThumb == 1) end = (start + 5f).coerceAtMost(totalSourceDur)
+                    else start = (end - 5f).coerceAtLeast(minTimeSec)
                 }
                 correctionNeeded = true
             } else if (duration > 180f) {
@@ -575,14 +575,12 @@ class ClipManager(
                     Log.d("ClipEditor", "After seek delay: currentPosition=${clipPlayer.position}ms, target=$seekMs")
                 }, 100)
                 
-                // Update video player controls to show ABSOLUTE position during trimming
-                val totalDuration = clipResponse.sourceDuration.toFloat()
-                val absolutePosition = seekPosition
-                
-                val absoluteProgress = if (totalDuration > 0) (absolutePosition / totalDuration * 1000).toInt() else 0
+                // Update video player controls to show position within clip window during trimming
+                val relPosition = (seekPosition - minTimeSec).coerceAtLeast(0f)
+                val absoluteProgress = ((relPosition / windowSpan) * 1000).toInt().coerceIn(0, 1000)
                 clipSeekBar.progress = absoluteProgress
-                clipCurrentTime.text = formatTime(absolutePosition)
-                clipEndTime.text = formatTime(totalDuration)
+                clipCurrentTime.text = formatTime(relPosition)
+                clipEndTime.text = formatTime(windowSpan)
             }
             
             previousSliderStart = start
@@ -610,70 +608,69 @@ class ClipManager(
             override fun afterTextChanged(s: android.text.Editable?) {}
         })
         
-        btnCancel.setOnClickListener { dialog.dismiss() }
-        closeButton.setOnClickListener { dialog.dismiss() }
-        
+        var downloadJob: kotlinx.coroutines.Job? = null
+
+        btnCancel.setOnClickListener {
+            downloadJob?.cancel()
+            dialog.dismiss()
+        }
+        closeButton.setOnClickListener {
+            downloadJob?.cancel()
+            dialog.dismiss()
+        }
+
         btnPublish.setOnClickListener {
+            val sourceUrl = url
+            if (sourceUrl.isNullOrEmpty()) {
+                Toast.makeText(activity, activity.getString(R.string.clip_url_missing), Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+
             btnPublish.isEnabled = false
-            btnPublish.text = activity.getString(R.string.publishing)
-            
-            val duration = (endTime - startTime).toInt()
-            val start = startTime.toInt()
+            rangeSlider.isEnabled = false
+            btnPublish.text = "Preparando..."
+
             val inputTitle = titleInput.text.toString().trim()
-            val finalTitle = if (inputTitle.isEmpty()) streamTitle else inputTitle
-            
-            // Escape title for JSON
-            val escapedTitle = finalTitle
-                .replace("\\", "\\\\")
-                .replace("\"", "\\\"")
-                .replace("\n", "\\n")
-                .replace("\r", "\\r")
-            
-            // Finalize clip using WebView for KPSDK bypass
-            val finalizeUrl = if (isDvrVideo) "https://kick.com/api/internal/v1/videos/$livestreamSlug/clips/${clipResponse.id}/finalize" else "https://kick.com/api/internal/v1/livestreams/$livestreamSlug/clips/${clipResponse.id}/finalize"
-            val jsonBody = """{"duration":$duration,"start_time":$start,"title":"$escapedTitle"}"""
-            
-            Log.d("ClipEditor", "Finalizing Clip: $finalizeUrl")
+            val rawBaseName = if (inputTitle.isNotEmpty()) inputTitle else "${channelSlug}_clip"
+            val safeBaseName = rawBaseName.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(40).ifEmpty { "kick_clip" }
+            val trimStart = startTime
+            val trimEnd = endTime
 
-            activity.webViewManager.finalizeClip(finalizeUrl, jsonBody, token) { result ->
-                activity.runOnUiThread {
-                     result.onSuccess { json ->
-                        try {
-                            val responseJson = org.json.JSONObject(json)
-                            val success = responseJson.optBoolean("ok")
-                            val code = responseJson.optInt("code")
-                            val body = responseJson.optString("body")
-
-                            if (success && body.isNotEmpty()) {
-                                 val responseObj = org.json.JSONObject(body)
-                                 val clipId = responseObj.optString("id")
-                                 val thumbnailUrl = responseObj.optString("thumbnail_url")
-                                 val durationSecs = responseObj.optInt("duration", 0)
-                                 
-                                 dialog.dismiss()
-                                 showClipCreatedSheet(clipId, channelSlug, thumbnailUrl, durationSecs, escapedTitle)
-                            } else {
-                                Toast.makeText(activity, activity.getString(R.string.clip_publish_failed, code), Toast.LENGTH_SHORT).show()
-                                btnPublish.isEnabled = true
-                                btnPublish.text = activity.getString(R.string.publish)
+            downloadJob = lifecycleScope.launch(Dispatchers.IO) {
+                try {
+                    val savedName = downloadAndSaveClipLocally(
+                        sourceUrl = sourceUrl,
+                        startTimeSec = trimStart,
+                        endTimeSec = trimEnd,
+                        fileNamePrefix = safeBaseName
+                    ) { statusText ->
+                        activity.runOnUiThread {
+                            if (dialog.isShowing) {
+                                btnPublish.text = statusText
                             }
-                        } catch (e: Exception) {
-                            Log.e("ClipEditor", "JSON Parse Error during finalize", e)
-                            Toast.makeText(activity, activity.getString(R.string.clip_prepared_info_error), Toast.LENGTH_SHORT).show()
-                            btnPublish.isEnabled = true
-                            btnPublish.text = activity.getString(R.string.publish)
                         }
-                     }.onFailure { e ->
-                        Log.e("ClipManager", "Clip finalization failed", e)
-                        Toast.makeText(activity, activity.getString(R.string.error_format, e.message), Toast.LENGTH_SHORT).show()
+                    }
+
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(activity, "Clip guardado en Movies/KCIKTV/$savedName", Toast.LENGTH_LONG).show()
+                        dialog.dismiss()
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    Log.d("ClipEditor", "Local clip download cancelled")
+                } catch (e: Exception) {
+                    Log.e("ClipEditor", "Local clip download failed", e)
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(activity, "Error al guardar clip: ${e.message}", Toast.LENGTH_LONG).show()
                         btnPublish.isEnabled = true
-                        btnPublish.text = activity.getString(R.string.publish)
-                     }
+                        rangeSlider.isEnabled = true
+                        btnPublish.text = "Guardar MP4"
+                    }
                 }
             }
         }
-        
+
         dialog.setOnDismissListener {
+            downloadJob?.cancel()
             progressHandler.removeCallbacks(progressRunnable)
             clipPlayer.release()
             activity.ivsPlayer?.isMuted = false
@@ -758,6 +755,480 @@ class ClipManager(
 
         btnClose.setOnClickListener { dialog.dismiss() }
         dialog.show()
+    }
+
+
+
+    private fun resolveUrlSafe(baseUrl: String, relativeOrAbsolute: String): String? {
+        val trimmed = relativeOrAbsolute.trim()
+        if (trimmed.isEmpty()) return null
+        return try {
+            val baseHttp = okhttp3.HttpUrl.parse(baseUrl)
+            if (baseHttp != null) {
+                baseHttp.resolve(trimmed)?.toString()
+            } else {
+                java.net.URI(baseUrl).resolve(trimmed).toString()
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun buildClipHttpClient(readTimeoutSec: Long = 30): okhttp3.OkHttpClient {
+        return okhttp3.OkHttpClient.Builder()
+            .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(readTimeoutSec, java.util.concurrent.TimeUnit.SECONDS)
+            .addInterceptor { chain ->
+                val req = chain.request().newBuilder()
+                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
+                    .build()
+                chain.proceed(req)
+            }
+            .build()
+    }
+
+    private fun tryDirectDvrFallback(
+        dialog: BottomSheetDialog,
+        sheetView: View,
+        channelSlug: String,
+        originalError: String
+    ) {
+        val fallbackUrl = activity.dvrPlaybackUrl ?: activity.currentStreamUrl
+        if (fallbackUrl.isNullOrEmpty()) {
+            dialog.dismiss()
+            Toast.makeText(activity, activity.getString(R.string.clip_error, originalError), Toast.LENGTH_SHORT).show()
+            activity.ivsPlayer?.isMuted = false
+            return
+        }
+
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val client = buildClipHttpClient(20)
+
+                val req = okhttp3.Request.Builder().url(fallbackUrl).build()
+                val playlistText = client.newCall(req).execute().use { r ->
+                    if (!r.isSuccessful) throw IllegalStateException("HTTP ${r.code}")
+                    r.body?.string() ?: throw IllegalStateException("Playlist vacía")
+                }
+
+                if (!playlistText.trimStart().startsWith("#EXTM3U")) {
+                    throw IllegalStateException("Stream no es M3U8 válido")
+                }
+
+                val mediaPlaylistUrl = resolveMediaPlaylistUrl(fallbackUrl, playlistText)
+                val mediaText = if (mediaPlaylistUrl == fallbackUrl) {
+                    playlistText
+                } else {
+                    val mReq = okhttp3.Request.Builder().url(mediaPlaylistUrl).build()
+                    client.newCall(mReq).execute().use { r ->
+                        if (!r.isSuccessful) throw IllegalStateException("HTTP ${r.code}")
+                        r.body?.string() ?: throw IllegalStateException("Playlist vacía")
+                    }
+                }
+
+                if (!mediaText.trimStart().startsWith("#EXTM3U")) {
+                    throw IllegalStateException("Sub-playlist no es M3U8 válido")
+                }
+
+                val parsed = parseHlsSegments(mediaPlaylistUrl, mediaText)
+                val totalSec = parsed.segments.lastOrNull()?.endSec ?: 0f
+                if (totalSec < 5f) {
+                    throw IllegalStateException("Buffer insuficiente (${totalSec.toInt()}s)")
+                }
+
+                val windowMinSec = (totalSec - 180f).coerceAtLeast(0f)
+                val syntheticClip = dev.xacnio.kciktv.shared.data.model.ClipResponse(
+                    id = "local_dvr",
+                    url = mediaPlaylistUrl,
+                    thumbnails = emptyList(),
+                    sourceDuration = totalSec.toInt(),
+                    clip_editor = null
+                )
+
+                withContext(Dispatchers.Main) {
+                    if (!clipEditorShown && !isClipLoadingCancelled) {
+                        clipEditorShown = true
+                        val title = activity.currentChannel?.title ?: channelSlug
+                        transitionToClipEditor(
+                            dialog = dialog,
+                            sheetView = sheetView,
+                            clipResponse = syntheticClip,
+                            token = "",
+                            livestreamSlug = channelSlug,
+                            streamTitle = title,
+                            channelSlug = channelSlug,
+                            isDvrVideo = true,
+                            minTimeSec = windowMinSec
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e("ClipManager", "DVR fallback failed", e)
+                withContext(Dispatchers.Main) {
+                    if (!isClipLoadingCancelled) {
+                        dialog.dismiss()
+                        Toast.makeText(activity, activity.getString(R.string.clip_error, originalError), Toast.LENGTH_SHORT).show()
+                        activity.ivsPlayer?.isMuted = false
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun downloadAndSaveClipLocally(
+        sourceUrl: String,
+        startTimeSec: Float,
+        endTimeSec: Float,
+        fileNamePrefix: String,
+        onProgress: (String) -> Unit
+    ): String {
+        val client = buildClipHttpClient(30)
+        val tempDir = java.io.File(activity.cacheDir, "clip_dl_${System.currentTimeMillis()}").apply { mkdirs() }
+        val outputTempFile = java.io.File(tempDir, "trimmed_output.mp4")
+
+        try {
+            val headReq = okhttp3.Request.Builder().url(sourceUrl).build()
+            val headResp = client.newCall(headReq).execute()
+            if (!headResp.isSuccessful) {
+                headResp.close()
+                throw IllegalStateException("HTTP ${headResp.code}")
+            }
+
+            // Inspect first bytes without consuming body to distinguish M3U8 text from binary MP4/TS
+            val peekBytes = headResp.peekBody(512).bytes()
+            val peekText = String(peekBytes, Charsets.UTF_8).trimStart()
+            val isRealM3u8 = peekText.startsWith("#EXTM3U")
+
+            val inputTempFile: java.io.File
+            val localTrimStartUs: Long
+            val localTrimEndUs: Long
+
+            if (isRealM3u8) {
+                val playlistText = headResp.body?.string() ?: throw IllegalStateException("Playlist vacía")
+                headResp.close()
+
+                val mediaPlaylistUrl = resolveMediaPlaylistUrl(sourceUrl, playlistText)
+                val mediaPlaylistText = if (mediaPlaylistUrl == sourceUrl) {
+                    playlistText
+                } else {
+                    val mReq = okhttp3.Request.Builder().url(mediaPlaylistUrl).build()
+                    client.newCall(mReq).execute().use { r ->
+                        if (!r.isSuccessful) throw IllegalStateException("HTTP ${r.code}")
+                        r.body?.string() ?: throw IllegalStateException("Playlist vacía")
+                    }
+                }
+
+                if (!mediaPlaylistText.trimStart().startsWith("#EXTM3U")) {
+                    throw IllegalStateException("Playlist HLS inválida")
+                }
+
+                val parsed = parseHlsSegments(mediaPlaylistUrl, mediaPlaylistText)
+                if (parsed.segments.isEmpty()) {
+                    throw IllegalStateException("No se encontraron segmentos de video")
+                }
+
+                val totalPlaylistSec = parsed.segments.last().endSec
+                val targetDurSec = (endTimeSec - startTimeSec).coerceAtLeast(5f)
+                val clampedEnd = endTimeSec.coerceAtMost(totalPlaylistSec)
+                val clampedStart = startTimeSec.coerceIn(0f, (clampedEnd - 1f).coerceAtLeast(0f))
+
+                val windowStart = (clampedStart - 2.0f).coerceAtLeast(0f)
+                val windowEnd = clampedEnd + 1.5f
+                var selected = parsed.segments.filter { it.endSec >= windowStart && it.startSec <= windowEnd }
+                if (selected.isEmpty()) {
+                    // Fallback: take trailing segments covering targetDurSec
+                    val fallbackStart = (totalPlaylistSec - targetDurSec - 2.0f).coerceAtLeast(0f)
+                    selected = parsed.segments.filter { it.endSec >= fallbackStart }.ifEmpty { parsed.segments }
+                }
+
+                val firstSegStartSec = selected.first().startSec
+                localTrimStartUs = ((clampedStart - firstSegStartSec).coerceAtLeast(0f) * 1_000_000f).toLong()
+                localTrimEndUs = localTrimStartUs + (targetDurSec * 1_000_000f).toLong()
+
+                val ext = if (parsed.initSegmentUrl != null) ".mp4" else ".ts"
+                inputTempFile = java.io.File(tempDir, "raw_input$ext")
+
+                java.io.FileOutputStream(inputTempFile).use { fos ->
+                    if (parsed.initSegmentUrl != null) {
+                        val initReq = okhttp3.Request.Builder().url(parsed.initSegmentUrl).build()
+                        client.newCall(initReq).execute().use { r ->
+                            if (r.isSuccessful) {
+                                r.body?.byteStream()?.copyTo(fos)
+                            }
+                        }
+                    }
+
+                    val totalSegs = selected.size
+                    selected.forEachIndexed { idx, seg ->
+                        if (kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive == false) {
+                            throw kotlinx.coroutines.CancellationException()
+                        }
+                        val pct = ((idx + 1) * 100) / totalSegs
+                        onProgress("Descargando $pct%")
+                        val segReq = okhttp3.Request.Builder().url(seg.url).build()
+                        client.newCall(segReq).execute().use { r ->
+                            if (!r.isSuccessful) throw IllegalStateException("Segmento HTTP ${r.code}")
+                            r.body?.byteStream()?.copyTo(fos)
+                        }
+                    }
+                }
+            } else {
+                // Direct binary video stream (.mp4 or .ts)
+                val isMpegTs = peekBytes.isNotEmpty() && peekBytes[0] == 0x47.toByte()
+                val ext = if (isMpegTs) ".ts" else ".mp4"
+                inputTempFile = java.io.File(tempDir, "raw_input$ext")
+                headResp.use { resp ->
+                    val body = resp.body ?: throw IllegalStateException("Respuesta vacía")
+                    val totalBytes = body.contentLength()
+                    var downloaded = 0L
+                    var lastPct = -1
+                    body.byteStream().use { input ->
+                        java.io.FileOutputStream(inputTempFile).use { fos ->
+                            val buf = ByteArray(16 * 1024)
+                            var read: Int
+                            while (input.read(buf).also { read = it } != -1) {
+                                if (kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive == false) {
+                                    throw kotlinx.coroutines.CancellationException()
+                                }
+                                fos.write(buf, 0, read)
+                                downloaded += read
+                                if (totalBytes > 0) {
+                                    val pct = ((downloaded * 100) / totalBytes).toInt()
+                                    if (pct != lastPct) {
+                                        lastPct = pct
+                                        onProgress("Descargando $pct%")
+                                    }
+                                } else {
+                                    onProgress("Descargando...")
+                                }
+                            }
+                        }
+                    }
+                }
+                localTrimStartUs = (startTimeSec * 1_000_000f).toLong()
+                localTrimEndUs = (endTimeSec * 1_000_000f).toLong()
+            }
+
+            onProgress("Procesando MP4...")
+            val finalFileToSave = try {
+                trimMediaToMp4(inputTempFile, outputTempFile, localTrimStartUs, localTrimEndUs)
+                if (outputTempFile.exists() && outputTempFile.length() > 0L) outputTempFile else throw IllegalStateException("MP4 vacío")
+            } catch (e: Exception) {
+                Log.w("ClipEditor", "Trim failed, checking raw mp4 fallback: ${e.message}")
+                if (inputTempFile.name.endsWith(".mp4") && inputTempFile.length() > 0L) {
+                    inputTempFile
+                } else {
+                    throw e
+                }
+            }
+
+            val finalFileName = "${fileNamePrefix}_${System.currentTimeMillis()}.mp4"
+            saveMp4ToMovies(finalFileToSave, finalFileName)
+            return finalFileName
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    private data class HlsSegment(val url: String, val startSec: Float, val endSec: Float)
+    private data class HlsPlaylist(val initSegmentUrl: String?, val segments: List<HlsSegment>)
+
+    private fun resolveMediaPlaylistUrl(baseUrl: String, playlistText: String): String {
+        val lines = playlistText.lines().map { it.trim() }
+        var bestBandwidth = -1L
+        var bestUrl: String? = null
+        var pendingBandwidth = -1L
+
+        for (line in lines) {
+            if (line.startsWith("#EXT-X-STREAM-INF:")) {
+                val match = Regex("BANDWIDTH=(\d+)").find(line)
+                pendingBandwidth = match?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+            } else if (line.isNotEmpty() && !line.startsWith("#")) {
+                if (pendingBandwidth >= 0L && pendingBandwidth >= bestBandwidth) {
+                    val resolved = resolveUrlSafe(baseUrl, line)
+                    if (resolved != null) {
+                        bestBandwidth = pendingBandwidth
+                        bestUrl = resolved
+                    }
+                }
+                pendingBandwidth = -1L
+            }
+        }
+        return bestUrl ?: baseUrl
+    }
+
+    private fun parseHlsSegments(baseUrl: String, playlistText: String): HlsPlaylist {
+        var initUrl: String? = null
+        val segments = mutableListOf<HlsSegment>()
+        var currentStart = 0f
+        var pendingDur = 0f
+
+        for (rawLine in playlistText.lines()) {
+            val line = rawLine.trim()
+            when {
+                line.startsWith("#EXT-X-MAP:") -> {
+                    val uriMatch = Regex("URI="([^"]+)"").find(line)
+                    if (uriMatch != null) {
+                        initUrl = resolveUrlSafe(baseUrl, uriMatch.groupValues[1]) ?: initUrl
+                    }
+                }
+                line.startsWith("#EXTINF:") -> {
+                    val durStr = line.removePrefix("#EXTINF:").substringBefore(",").trim()
+                    pendingDur = durStr.toFloatOrNull() ?: 2.0f
+                }
+                line.isNotEmpty() && !line.startsWith("#") -> {
+                    val segUrl = resolveUrlSafe(baseUrl, line)
+                    if (segUrl != null) {
+                        val dur = if (pendingDur > 0f) pendingDur else 2.0f
+                        segments.add(HlsSegment(segUrl, currentStart, currentStart + dur))
+                        currentStart += dur
+                    }
+                    pendingDur = 0f
+                }
+            }
+        }
+        return HlsPlaylist(initUrl, segments)
+    }
+
+    private fun trimMediaToMp4(
+        inputFile: java.io.File,
+        outputFile: java.io.File,
+        startUs: Long,
+        endUs: Long
+    ) {
+        val extractor = android.media.MediaExtractor()
+        var muxer: android.media.MediaMuxer? = null
+        try {
+            extractor.setDataSource(inputFile.absolutePath)
+            val trackCount = extractor.trackCount
+            if (trackCount <= 0) throw IllegalStateException("Sin pistas multimedia")
+
+            muxer = android.media.MediaMuxer(
+                outputFile.absolutePath,
+                android.media.MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
+            )
+
+            val trackIndexMap = HashMap<Int, Int>()
+            var maxBufferSize = 2 * 1024 * 1024
+
+            for (i in 0 until trackCount) {
+                val format = extractor.getTrackFormat(i)
+                val mime = format.getString(android.media.MediaFormat.KEY_MIME) ?: continue
+                if (mime.startsWith("video/") || mime.startsWith("audio/")) {
+                    val dstIndex = muxer.addTrack(format)
+                    trackIndexMap[i] = dstIndex
+                    extractor.selectTrack(i)
+                    if (format.containsKey(android.media.MediaFormat.KEY_MAX_INPUT_SIZE)) {
+                        val size = format.getInteger(android.media.MediaFormat.KEY_MAX_INPUT_SIZE)
+                        if (size > maxBufferSize) maxBufferSize = size
+                    }
+                }
+            }
+
+            if (trackIndexMap.isEmpty()) throw IllegalStateException("Sin pistas de audio/video compatibles")
+
+            muxer.start()
+            if (startUs > 0L) {
+                extractor.seekTo(startUs, android.media.MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            }
+
+            val buffer = java.nio.ByteBuffer.allocate(maxBufferSize)
+            val bufferInfo = android.media.MediaCodec.BufferInfo()
+            var basePtsUs = -1L
+            val targetDurationUs = (endUs - startUs).coerceAtLeast(1_000_000L)
+            val lastPtsByTrack = HashMap<Int, Long>()
+
+            while (true) {
+                val sampleTrack = extractor.sampleTrackIndex
+                if (sampleTrack < 0) break
+
+                val sampleTime = extractor.sampleTime
+                if (sampleTime < 0L) break
+
+                val sampleSize = extractor.readSampleData(buffer, 0)
+                if (sampleSize < 0) break
+
+                val dstTrack = trackIndexMap[sampleTrack]
+                if (dstTrack != null) {
+                    if (basePtsUs < 0L) {
+                        basePtsUs = sampleTime
+                    }
+                    val relPts = sampleTime - basePtsUs
+                    if (relPts < 0L) {
+                        extractor.advance()
+                        continue
+                    }
+                    if (relPts > targetDurationUs + (startUs - basePtsUs).coerceAtLeast(0L)) {
+                        break
+                    }
+                    val prevPts = lastPtsByTrack[dstTrack] ?: -1L
+                    val safePts = if (relPts <= prevPts) prevPts + 1L else relPts
+                    lastPtsByTrack[dstTrack] = safePts
+
+                    bufferInfo.offset = 0
+                    bufferInfo.size = sampleSize
+                    bufferInfo.presentationTimeUs = safePts
+                    bufferInfo.flags = extractor.sampleFlags
+                    muxer.writeSampleData(dstTrack, buffer, bufferInfo)
+                }
+                extractor.advance()
+            }
+        } finally {
+            try {
+                muxer?.stop()
+            } catch (_: Exception) {}
+            try {
+                muxer?.release()
+            } catch (_: Exception) {}
+            try {
+                extractor.release()
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun saveMp4ToMovies(sourceFile: java.io.File, fileName: String) {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            val contentValues = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
+                put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_MOVIES + "/KCIKTV")
+                put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val resolver = activity.contentResolver
+            val uri = resolver.insert(android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI, contentValues)
+                ?: throw IllegalStateException("No se pudo crear archivo en MediaStore")
+
+            resolver.openOutputStream(uri)?.use { out ->
+                java.io.FileInputStream(sourceFile).use { input ->
+                    input.copyTo(out)
+                }
+            } ?: throw IllegalStateException("No se pudo abrir stream de salida")
+
+            contentValues.clear()
+            contentValues.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
+            resolver.update(uri, contentValues, null, null)
+        } else {
+            val targetDir = try {
+                @Suppress("DEPRECATION")
+                val publicDir = java.io.File(
+                    android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MOVIES),
+                    "KCIKTV"
+                )
+                if (!publicDir.exists()) publicDir.mkdirs()
+                if (publicDir.canWrite()) publicDir else activity.getExternalFilesDir(android.os.Environment.DIRECTORY_MOVIES)!!
+            } catch (_: Exception) {
+                activity.getExternalFilesDir(android.os.Environment.DIRECTORY_MOVIES)!!
+            }
+            if (!targetDir.exists()) targetDir.mkdirs()
+            val destFile = java.io.File(targetDir, fileName)
+            sourceFile.copyTo(destFile, overwrite = true)
+            android.media.MediaScannerConnection.scanFile(
+                activity,
+                arrayOf(destFile.absolutePath),
+                arrayOf("video/mp4"),
+                null
+            )
+        }
     }
 
     private val mainHandlerForClips = android.os.Handler(android.os.Looper.getMainLooper())

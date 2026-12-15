@@ -318,7 +318,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
                 android:backgroundTint="#333333"
-                android:text="@string/clip_publish"
+                android:text="Guardar MP4"
                 android:textColor="#AAAAAA"
                 android:enabled="false" />
         </LinearLayout>

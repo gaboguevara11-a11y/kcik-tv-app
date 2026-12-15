@@ -871,6 +871,29 @@
                         app:tint="#FFFFFF" />
 
                     <ImageButton
+                        android:id="@+id/audioCompressorButton"
+                        android:layout_width="36dp"
+                        android:layout_height="36dp"
+                        android:layout_marginStart="4dp"
+                        android:background="@drawable/bg_item_ripple"
+                        android:padding="7dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/ic_audio"
+                        app:tint="#FFFFFF" />
+
+                    <ImageButton
+                        android:id="@+id/floatingChatToggleButton"
+                        android:layout_width="36dp"
+                        android:layout_height="36dp"
+                        android:layout_marginStart="4dp"
+                        android:background="@drawable/bg_item_ripple"
+                        android:padding="8dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/ic_chat"
+                        android:visibility="gone"
+                        app:tint="#FFFFFF" />
+
+                    <ImageButton
                         android:id="@+id/theatreModeButton"
                         android:layout_width="36dp"
                         android:layout_height="36dp"
@@ -1961,7 +1984,8 @@
             <FrameLayout
                 android:id="@+id/quickEmoteBarContainer"
                 android:layout_width="match_parent"
-                android:layout_height="44dp"
+                android:layout_height="0dp"
+            android:visibility="gone"
                 android:clipChildren="false">
 
                 <include
@@ -2063,6 +2087,7 @@
 
                         <EditText
                             android:id="@+id/chatInput"
+            android:visibility="gone"
                             android:layout_width="match_parent"
                             android:layout_height="match_parent"
                             android:background="@drawable/bg_chat_input"

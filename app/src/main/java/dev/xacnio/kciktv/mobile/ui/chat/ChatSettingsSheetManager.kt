@@ -340,6 +340,39 @@ class ChatSettingsSheetManager(
                 chatUiManager.chatAdapter.setChatEmoteSize(currentEmoteScale)
             }
         })
+        val switchChatOverlay = view.findViewById<android.widget.Switch>(R.id.switchChatOverlay)
+        switchChatOverlay.isChecked = prefs.chatOverlayEnabled
+        switchChatOverlay.setOnCheckedChangeListener { _, isChecked ->
+            prefs.chatOverlayEnabled = isChecked
+            activity.fullscreenToggleManager.applyChatOverlayMode(isChecked)
+        }
+        
+        val seekBarSideChatWidth = view.findViewById<SeekBar>(R.id.seekBarSideChatWidth)
+        val textValueSideChatWidth = view.findViewById<TextView>(R.id.textValueSideChatWidth)
+        seekBarSideChatWidth.progressTintList = android.content.res.ColorStateList.valueOf(themeColor)
+        seekBarSideChatWidth.thumbTintList = android.content.res.ColorStateList.valueOf(themeColor)
+
+        val minSideChatPercent = 15
+        var currentSideChatPercent = prefs.sideChatWidthPercent.coerceIn(15, 50)
+        seekBarSideChatWidth.max = 35
+        seekBarSideChatWidth.progress = (currentSideChatPercent - minSideChatPercent).coerceIn(0, 35)
+        textValueSideChatWidth.text = "${currentSideChatPercent}%"
+
+        seekBarSideChatWidth.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                val percent = minSideChatPercent + progress
+                textValueSideChatWidth.text = "${percent}%"
+                currentSideChatPercent = percent
+                if (fromUser) {
+                    activity.fullscreenToggleManager.updateSideChatWidth(percent)
+                }
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                prefs.sideChatWidthPercent = currentSideChatPercent
+                activity.fullscreenToggleManager.updateSideChatWidth(currentSideChatPercent)
+            }
+        })
 
         // Chat Animation button
         val textChatAnimationValue = view.findViewById<TextView>(R.id.textChatAnimationValue)

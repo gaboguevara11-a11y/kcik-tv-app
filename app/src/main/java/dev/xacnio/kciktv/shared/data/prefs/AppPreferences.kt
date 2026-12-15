@@ -223,6 +223,10 @@ class AppPreferences(private val context: Context) {
     var noiseReductionLevel: Int
         get() = prefs.getInt("noise_reduction_level", 0)
         set(value) = prefs.edit().putInt("noise_reduction_level", value.coerceIn(0, 4)).apply()
+
+    var audioCompressorEnabled: Boolean
+        get() = prefs.getBoolean("audio_compressor_enabled", false)
+        set(value) = prefs.edit().putBoolean("audio_compressor_enabled", value).apply()
         
     // Custom EQ Settings (Gain in dB)
     var eqBassGain: Float
@@ -291,6 +295,30 @@ class AppPreferences(private val context: Context) {
         get() = prefs.getFloat("chat_emote_size", 1.8f)
         set(value) = prefs.edit().putFloat("chat_emote_size", value).apply()
 
+    var sideChatWidthPercent: Int
+        get() = prefs.getInt("side_chat_width_percent", 30).coerceIn(15, 50)
+       set(value) = prefs.edit().putInt("side_chat_width_percent", value.coerceIn(15, 50)).apply()
+
+    var chatOverlayEnabled: Boolean
+        get() = prefs.getBoolean("chat_overlay_enabled", false)
+        set(value) = prefs.edit().putBoolean("chat_overlay_enabled", value).apply()
+
+    var chatOverlayXPercent: Float
+        get() = prefs.getFloat("chat_overlay_x_percent", 0.62f).coerceIn(0f, 0.85f)
+        set(value) = prefs.edit().putFloat("chat_overlay_x_percent", value.coerceIn(0f, 0.85f)).apply()
+
+    var chatOverlayYPercent: Float
+        get() = prefs.getFloat("chat_overlay_y_percent", 0.08f).coerceIn(0f, 0.85f)
+        set(value) = prefs.edit().putFloat("chat_overlay_y_percent", value.coerceIn(0f, 0.85f)).apply()
+
+    var chatOverlayWidthPercent: Float
+        get() = prefs.getFloat("chat_overlay_width_percent", 0.35f).coerceIn(0.15f, 0.90f)
+        set(value) = prefs.edit().putFloat("chat_overlay_width_percent", value.coerceIn(0.15f, 0.90f)).apply()
+
+    var chatOverlayHeightPercent: Float
+        get() = prefs.getFloat("chat_overlay_height_percent", 0.75f).coerceIn(0.15f, 0.95f)
+        set(value) = prefs.edit().putFloat("chat_overlay_height_percent", value.coerceIn(0.15f, 0.95f)).apply()
+       
     var chatMessageAnimation: String
         get() = prefs.getString("chat_message_animation", "none") ?: "none"
         set(value) = prefs.edit().putString("chat_message_animation", value).apply()
